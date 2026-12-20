@@ -301,6 +301,8 @@ def freezing(s):
         s.expect(name("stops on a URL whose repository it cannot read"), out, False, says="give owner/repo#N or the number: stop")
         s.expect(name("does not fall back to the current repository"), ok("gh repo view" not in s.calls()), True)
         s.expect(name("stops when the pull request cannot be read"), s.freeze(skill, "acme/other#7"), False, says="cannot read the pull request: stop")
+        # The head moved between `gh pr view` and the fetch: the fetch succeeds but never brought the recorded head.
+        s.expect(name("stops when the fetch did not bring the pull request's head"), s.freeze(skill, PR, STUB_HEAD="1234567890abcdef1234567890abcdef12345678"), False, says="fetch failed: stop")
         if review:
             s.calls()
             s.freeze(skill, PR)
@@ -322,8 +324,9 @@ def freezing(s):
         if os.path.exists(fetch_head):
             os.remove(fetch_head)
         refs = s.git("for-each-ref")
-        s.freeze(skill, "feat")
+        out = s.freeze(skill, "feat")
         s.expect(name("freezes a branch"), ok(s.env_value(skill, "HEAD_SHA") == feat_sha), True)
+        s.expect(name("a branch only on origin is frozen without a warning"), ok("reviewing the local branch" not in out[1], out[1]), True)
         s.expect(name("writes no refs and no FETCH_HEAD: feat"), ok(s.git("for-each-ref") == refs and not os.path.exists(fetch_head)), True)
         missing = [k for k in keys.split() if not s.env_value(skill, k)]
         s.expect(name("target.env keys for a branch"), ok(not missing, missing), True)
@@ -334,8 +337,9 @@ def freezing(s):
         s.expect(name("says the local branch differs from origin"), out, True, says="reviewing the local branch")
         out = s.freeze(skill, "main")
         s.expect(name("a local branch equal to origin is frozen without a warning"), ok(s.env_value(skill, "HEAD_SHA") == base_tip and "reviewing the local branch" not in out[1], out[1]), True)
-        s.freeze(skill, "topic")
+        out = s.freeze(skill, "topic")
         s.expect(name("freezes a branch that was never pushed"), ok(s.env_value(skill, "HEAD_SHA") == topic), True)
+        s.expect(name("a branch that was never pushed is frozen without a warning"), ok("reviewing the local branch" not in out[1], out[1]), True)
         if review:
             write(os.path.join(w, "request.md"), "Add the topic.")
         s.expect(name("gate 0 for a branch that was never pushed"), s.run(gate), True)
@@ -380,7 +384,9 @@ def freezing(s):
         name = lambda text: "%s %s" % (skill, text)
         for target in (PR, "feat"):
             s.freeze(skill, target)
-            s.expect(name("target unchanged: " + target), s.run(moved), True, says="target unchanged")
+            out = s.run(moved)
+            s.expect(name("target unchanged: " + target), out, True, says="target unchanged")
+            s.expect(name("no origin sha to report: " + target), ok(" was at " not in out[1], out[1]), True)
         s.freeze(skill, "side")
         s.expect(name("target unchanged: side, and origin's sha is reported"), s.run(moved), True, says=("target unchanged", "origin/side was at %s" % side_origin))
         s.git("update-ref", "refs/heads/side", base_tip)
@@ -418,6 +424,11 @@ def review_gates(s, skill):
     s.expect(name("gate 1"), gate(1), True)
     diff = s.git("diff", "-M", base, head)
     s.expect(name("gate 1 writes the change"), ok(os.path.exists(w + "/change.diff") and read(w + "/change.diff").strip() == diff), True)
+    env = read(w + "/target.env")
+    write(w + "/target.env", env.replace("BASE_SHA=%s" % base, "BASE_SHA=%s" % head))
+    s.expect(name("gate 1 with no change"), gate(1), False, says="GATE 1 FAIL")
+    write(w + "/target.env", env)
+    s.expect(name("gate 1 again"), gate(1), True)
 
     s.expect(name("gate 2 without a list"), gate(2), False, says="not on the list: src/a.py\n")
     lst(("docs/img/q.txt",))
@@ -631,6 +642,9 @@ def rapid_review_gates(s):
     s.expect(name("gate 4 with a chosen angle still waiting"), gate(4), False, says="no status for review-merge")
     write(w + "/sent.md", "| review-intent | DONE | |\n| review-tests | DONE | |\n| review-merge | DONE | |\n")
     s.expect(name("gate 4 with a DONE angle that has no report"), gate(4), False, says="DONE without a report: review-merge")
+    write(w + "/reports/review-merge.md", "| # | Severity | Finding |\n|---|---|---|\n| None | | |\n")
+    s.expect(name("gate 4 with a DONE angle whose report has no verdict"), gate(4), False, says="DONE without a report: review-merge")
+    os.remove(w + "/reports/review-merge.md")
     write(w + "/sent.md", kept)
     s.expect(name("gate 4 again"), gate(4), True)
     pasted = "\n## review-tests report\n" + read(w + "/reports/review-tests.md")
