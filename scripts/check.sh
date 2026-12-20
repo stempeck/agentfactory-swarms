@@ -53,7 +53,7 @@ done
 # Every review skill must share the same checklist mechanics: Phase 0, the
 # seven gates and Phase 6's check. Only the angle may differ, so a fix to one
 # gate must reach all. Phase 6's block is indented inside a list item.
-reference= first=
+reference='' first=''
 for d in $(find skills -mindepth 1 -maxdepth 1 -type d -name 'review-*' | sort); do
 	n=$(basename "$d")
 	sum=$(awk '/^### (Phase 0|Phase 6|GATE [0-9])/ { on = 1; fences = 0 }
@@ -87,6 +87,6 @@ done
 # The lines between its "shared with rapid-review" markers must stay identical.
 shared() { awk '/# shared with rapid-review: begin/ { on = 1 } on; /# shared with rapid-review: end/ { on = 0 }' "$1"; }
 ours=$(shared "$rapid")
-[ -n "$ours" ] && [ -n "$first" ] && [ "$ours" = "$(shared "skills/$first/SKILL.md")" ] || problem "rapid-review: its shared Phase 0 lines differ from ${first:-the review skills}"
+{ [ -n "$ours" ] && [ -n "$first" ] && [ "$ours" = "$(shared "skills/$first/SKILL.md")" ]; } || problem "rapid-review: its shared Phase 0 lines differ from ${first:-the review skills}"
 
 [ "$fail" = 0 ] && echo "check passed" || exit 1
