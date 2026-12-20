@@ -55,28 +55,38 @@ A failed gate sends you back to its phase. Never edit a gate or continue past a 
 ```bash
 T='<target>'
 W="$(pwd)/todos/review-failure"
-if [ -e "$W" ]; then mv "$W" "$W.$(date +%s).$$" || { echo "cannot move the previous run aside: stop"; exit 1; }; fi
+if [ -e "$W" ]; then A="$W.$(date +%s).$$"; mv "$W" "$A" && rm -rf "$A/copies" || { echo "cannot move the previous run aside: stop"; exit 1; }; fi
 mkdir -p "$W/proof" && echo '*' > "$W/.gitignore"
 ROOT=$(git rev-parse --show-toplevel); START=$(git rev-parse HEAD); PR=; REPO=
+# shared with rapid-review: begin
 case "$T" in *[!0-9]*) PR=$(printf '%s' "$T" | sed -nE 's@.*(/pull/|#)([0-9]+)([/?#].*)?$@\2@p');; *) PR=$T;; esac
 if [ -n "$PR" ]; then
-  REPO=$(printf '%s' "$T" | sed -nE 's@^(https://github\.com/)?([^/]+/[^/#]+)(/pull/|#)[0-9]+.*@\2@p')
+  REPO=$(printf '%s' "$T" | sed -nE 's@^((https?://)?(www\.)?github\.com/)?([^/]+/[^/#]+)(/pull/|#)[0-9]+.*@\4@p')
+  case "$T" in *://*|*/pull/*) [ -n "$REPO" ] || { echo "$T is not a github.com pull request URL; give owner/repo#N or the number: stop"; exit 1; };; esac
   REPO=${REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
-  gh pr view "$PR" --repo "$REPO" --json state,title,body,url,headRefName,headRefOid,baseRefName,closingIssuesReferences > "$W/pr.json"
-  HEAD_SHA=$(jq -r .headRefOid "$W/pr.json"); BASE_REF=origin/$(jq -r .baseRefName "$W/pr.json")
-  git fetch -q --no-write-fetch-head origin "pull/$PR/head" "${BASE_REF#origin/}"
-  for I in $(jq -r '.closingIssuesReferences[].number' "$W/pr.json"); do
-    gh issue view "$I" --repo "$REPO" --json title,body,comments --jq '.title, .body, .comments[].body'
+# shared with rapid-review: end
+  gh pr view "$PR" --repo "$REPO" --json state,title,body,url,headRefName,headRefOid,baseRefName,closingIssuesReferences > "$W/pr.json" || { echo "cannot read the pull request: stop"; exit 1; }
+# shared with rapid-review: begin
+  HEAD_SHA=$(jq -r .headRefOid "$W/pr.json"); BASE=$(jq -r .baseRefName "$W/pr.json"); URL=$(jq -r .url "$W/pr.json"); URL=${URL%/pull/*}
+  for R in $(git remote); do case "$(git remote get-url "$R")" in *[:/]$REPO|*[:/]$REPO.git) URL=$(git remote get-url "$R"); break;; esac; done
+  BASE_REF=$(git ls-remote "$URL" "refs/heads/$BASE" | cut -f1)
+  git fetch -q --no-write-fetch-head "$URL" "pull/$PR/head" "refs/heads/$BASE" && git cat-file -e "$HEAD_SHA^{commit}" && git cat-file -e "$BASE_REF^{commit}" || { echo "fetch failed: stop"; exit 1; }
+# shared with rapid-review: end
+  for U in $(jq -r '.closingIssuesReferences[].url' "$W/pr.json"); do
+    gh issue view "$U" --json title,body,comments --jq '.title, .body, .comments[].body'
   done > "$W/request.md"
 else
-  BASE_REF=$(git symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main)
-  git fetch -q --no-write-fetch-head origin "$T" "${BASE_REF#origin/}"
-  HEAD_SHA=$(git rev-parse -q --verify "origin/$T^{commit}" || git rev-parse -q --verify "$T^{commit}")
+# shared with rapid-review: begin
+  BASE_REF=$(git symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main); BASE=${BASE_REF#origin/}
+  git fetch -q --no-write-fetch-head origin "$T" "$BASE"
+  LOCAL_SHA=$(git rev-parse -q --verify "refs/heads/$T^{commit}"); ORIGIN_SHA=$(git rev-parse -q --verify "refs/remotes/origin/$T^{commit}")
+  HEAD_SHA=${LOCAL_SHA:-${ORIGIN_SHA:-$(git rev-parse -q --verify "$T^{commit}")}}
+  [ -n "$LOCAL_SHA" ] && [ -n "$ORIGIN_SHA" ] && [ "$LOCAL_SHA" != "$ORIGIN_SHA" ] && echo "local $T is at $LOCAL_SHA but origin/$T is at $ORIGIN_SHA: reviewing the local branch, say so in the report"
+# shared with rapid-review: end
 fi
 BASE_SHA=$(git merge-base "$BASE_REF" "$HEAD_SHA")
-printf '%s=%q\n' T "$T" W "$W" ROOT "$ROOT" START "$START" PR "$PR" REPO "$REPO" BASE_REF "$BASE_REF" BASE_SHA "$BASE_SHA" HEAD_SHA "$HEAD_SHA" > "$W/target.env"
-git -C "$ROOT" diff -M "$BASE_SHA" "$HEAD_SHA" > "$W/change.diff"
-git -C "$ROOT" diff -M --name-only "$BASE_SHA" "$HEAD_SHA" > "$W/files.txt"
+printf '%s=%q\n' T "$T" W "$W" ROOT "$ROOT" START "$START" PR "$PR" REPO "$REPO" BASE "$BASE" BASE_REF "$BASE_REF" BASE_SHA "$BASE_SHA" HEAD_SHA "$HEAD_SHA" LOCAL_SHA "$LOCAL_SHA" ORIGIN_SHA "$ORIGIN_SHA" > "$W/target.env"
+git -C "$ROOT" -c core.quotePath=false diff -M --name-only "$BASE_SHA" "$HEAD_SHA" > "$W/files.txt"
 for C in base head; do git clone -q --shared --no-checkout "$ROOT" "$W/copies/$C"; done
 git -C "$W/copies/base" checkout -q "$BASE_SHA"; git -C "$W/copies/head" checkout -q "$HEAD_SHA"
 wc -l < "$W/files.txt"; [ -s "$W/request.md" ] || echo "request.md is empty: fill it as described below"
@@ -88,7 +98,7 @@ If `request.md` is empty, save there the issue or document named in the title, b
 
 ```bash
 . todos/review-failure/target.env
-[ -s "$W/change.diff" ] && [ -s "$W/request.md" ] && [ "$(git -C "$W/copies/head" rev-parse HEAD)" = "$HEAD_SHA" ] && [ "$(git -C "$W/copies/base" rev-parse HEAD)" = "$BASE_SHA" ] && echo "GATE 0 PASS" || { echo "GATE 0 FAIL"; false; }
+[ -s "$W/files.txt" ] && [ -s "$W/request.md" ] && [ "$(git -C "$W/copies/head" rev-parse HEAD)" = "$HEAD_SHA" ] && [ "$(git -C "$W/copies/base" rev-parse HEAD)" = "$BASE_SHA" ] && echo "GATE 0 PASS" || { echo "GATE 0 FAIL"; false; }
 ```
 
 ### Phase 1: Write down what you expect
@@ -103,12 +113,12 @@ Write it to `expect.md`, one `- ` line each.
 
 ```bash
 . todos/review-failure/target.env
-grep -q '^- ' "$W/expect.md" && echo "GATE 1 PASS" || { echo "GATE 1 FAIL"; false; }
+grep -q '^- ' "$W/expect.md" && git -C "$ROOT" diff -M "$BASE_SHA" "$HEAD_SHA" > "$W/change.diff" && [ -s "$W/change.diff" ] && echo "GATE 1 PASS" || { echo "GATE 1 FAIL"; false; }
 ```
 
 ### Phase 2: List everything, then judge
 
-Now read the change. Build the whole list before judging any of it, or you will stop at the first find.
+Now read the change: Gate 1 wrote it to `change.diff`. Build the whole list before judging any of it, or you will stop at the first find.
 
 - One row per step that can fail: each write, delete, send, lock, retry, process start, network call and background task, and each error that is caught or ignored.
 - For each row, four questions: what if it fails, stops halfway, runs twice, or runs beside itself?
@@ -122,7 +132,7 @@ Write `list.md` as a table: `| what | where | OPEN | |`, with paths in backticks
 . todos/review-failure/target.env
 MISSED=0
 while read -r F; do
-  grep -qF -- "\`$F" "$W/list.md" && continue
+  { grep -qF -- "\`$F\`" "$W/list.md" || grep -qF -- "\`$F:" "$W/list.md"; } && continue
   D=$(dirname "$F"); HIT=
   while [ "$D" != . ]; do grep -qF -- "\`$D/\`" "$W/list.md" && { HIT=1; break; }; D=$(dirname "$D"); done
   [ -n "$HIT" ] || { echo "not on the list: $F"; MISSED=1; }
@@ -207,7 +217,7 @@ What happens. How we know, with commands anyone can rerun. Why it matters. What 
 ## Not checked
 ```
 
-Every finding you did not drop has its number in the table; findings with one cause can share a row. Severity is **Blocker** (must not merge like this, so never `Approve`), **Should fix** (real, could wait for a good reason) or **Consider**. With no findings, write `None` in the table. The report must stand alone, commands included, because the evidence folder may be gone. Write about the code, never the person.
+Every finding you did not drop has its number in the table; findings with one cause can share a row. Severity is **Blocker** (must not merge like this, so never `Approve`), **Should fix** (real, could wait for a good reason) or **Consider**. With no findings, write `None` in the table. Gate 5 refuses any other severity and any table without a Severity column, so keep to this one table. The report must stand alone, commands included, because the evidence folder may be gone. Write about the code, never the person.
 
 Then start a new agent that has seen none of your work, with no model override:
 
@@ -221,7 +231,14 @@ Wait for its completion message, and copy its strongest objection into "What cou
 . todos/review-failure/target.env
 R="$W/report.md"; BAD=0
 [ "$(grep -c '^Verdict: ' "$R")" = 1 ] && grep -qE '^Verdict: (Approve|Request changes|Incomplete)$' "$R" || { echo "needs one verdict line"; BAD=1; }
-grep -q '^Verdict: Approve' "$R" && grep -qE '^\|(.*\|)?[ *]*Blocker[ *]*\|' "$R" && { echo "a Blocker cannot be approved"; BAD=1; }
+SEV=$(awk -F'|' '!/^\|/ { col = 0; next }
+  !col { col = -1; for (i = 2; i < NF; i++) { h = $i; gsub(/[ *]/, "", h); if (tolower(h) == "severity") col = i }
+    if (col < 0) print "a table without a Severity column"; next }
+  col < 0 || /^\|[-:| ]*$/ { next }
+  { s = $col; gsub(/^[ *]+/, "", s); gsub(/[ *]+$/, "", s); f = $2; gsub(/^ +/, "", f); gsub(/ +$/, "", f); l = tolower(s)
+    if (l == "blocker") print "Blocker"; else if (l != "should fix" && l != "consider" && l != "none" && (l != "" || f != "None")) print "unknown severity: " s }' "$R")
+printf '%s\n' "$SEV" | grep -v '^Blocker$' | grep . && BAD=1
+grep -q '^Verdict: Approve' "$R" && printf '%s\n' "$SEV" | grep -qx Blocker && { echo "a Blocker cannot be approved"; BAD=1; }
 for F in $(grep -E '^F[0-9]+ \| (REPRODUCED|TRACED) ' "$W/findings.md" | cut -d' ' -f1); do
   grep -qE "^\|[^|]*${F}([^0-9]|\$)" "$R" || { echo "not in the report table: $F"; BAD=1; }
 done
@@ -242,8 +259,9 @@ fi
 
    ```bash
    . todos/review-failure/target.env
-   if [ -n "$PR" ]; then NOW=$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid); else NOW=$(git ls-remote origin "refs/heads/$T" | cut -f1); fi
+   if [ -n "$PR" ]; then NOW=$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid); elif [ -n "$LOCAL_SHA" ]; then NOW=$(git rev-parse -q --verify "refs/heads/$T^{commit}"); else NOW=$(git ls-remote origin "refs/heads/$T" | cut -f1); fi
    [ "$NOW" = "$HEAD_SHA" ] && echo "target unchanged" || echo "target is now ${NOW:-unknown}: say so in the report"
+   if [ -n "$ORIGIN_SHA" ] && [ "$ORIGIN_SHA" != "$HEAD_SHA" ]; then echo "origin/$T was at $ORIGIN_SHA: say so in the report"; fi
    ```
 2. Give the report as your reply. If another agent dispatched you, mail it the whole text too, because your worktree may be deleted when you finish: `af mail send <that agent> -s "REVIEW review-failure: <verdict>" -m "$(cat todos/review-failure/report.md)"`.
 3. Only if `post` was given and the pull request is open: publish one review with `gh api repos/<REPO>/pulls/<PR>/reviews --input <file>`, event `COMMENT`, on the reviewed commit. Put each finding on the line that causes it. If that line is not in the change, put the finding in the body with a permalink.
