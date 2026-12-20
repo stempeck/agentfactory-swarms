@@ -85,13 +85,13 @@ sh scripts/check.sh        # the plugin contract, and identical gates across the
 python3 tests/run.py       # every gate in bash and zsh, offline, in throwaway repositories
 ```
 
-Both run in CI on Linux and macOS. The tests need Python 3.9 or later, `git` and `jq`. Where `/tmp` is mounted `noexec`, point `TMPDIR` at a directory that allows running files.
+Both run in CI on Linux and macOS. The tests need Python 3.9 or later, `git` 2.32 or later and `jq`. Where `/tmp` is mounted `noexec`, point `TMPDIR` at a directory that allows running files.
 
 ## Adding an angle
 
 1. Write its question and what counts as proof. If that proof is the same kind an existing angle uses, extend that angle instead.
 2. Copy an existing `skills/review-*` skill and change only the angle: the description, question, proof, "not your job", expectations, list, three starting points, how to prove, and traps. Phase 0 and the gates must stay identical, and `scripts/check.sh` fails if they differ.
-3. Add the angle to the table and to Gate 1 in `skills/rapid-review/SKILL.md`, and to `ANGLES` in `tests/run.py`.
+3. Add the angle to the table and to Gate 1 in `skills/rapid-review/SKILL.md`. `scripts/check.sh` fails if either misses it, and `tests/run.py` finds the new skill by its directory.
 4. Keep the ground rules near the top of the skill. Only the beginning of a skill survives context compaction, which is why each one starts with an instruction to read the file again afterwards.
 
 ## License
