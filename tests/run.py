@@ -388,6 +388,25 @@ def freezing(s):
             s.expect(name("refuses the target %r" % target), out, False, says=("the target must be one", ": stop"))
             s.expect(name("refuses the target %r with exit 1" % target), ok(out[0] == 1, out[0]), True)
         s.expect(name("a refused target moves nothing aside"), ok(kept() == before and os.path.exists(w + "/target.env"), [before, kept()]), True)
+        if review:
+            # OWNER is yes only when the owner file says true and a branch was recorded (T08).
+            rt, bf = os.path.join(s.root, ".runtime"), os.path.join(s.root, "todos", skill + ".branch")
+            for label, owner, branch, want in (
+                    ("no owner file", None, "main\n", "no"),
+                    ("an owner file and no branch file", "true\n", None, "no"),
+                    ("an owner file and an empty branch file", "true\n", "", "no"),
+                    ("an owner file that is not true", "false\n", "main\n", "no"),
+                    ("an owner file and a recorded branch", "true\n", "main\n", "yes")):
+                if owner is not None:
+                    write(rt + "/worktree_owner", owner)
+                if branch is not None:
+                    write(bf, branch)
+                s.freeze(skill, "feat")
+                got = s.env_value(skill, "OWNER")
+                shutil.rmtree(rt, ignore_errors=True)
+                if os.path.exists(bf):
+                    os.remove(bf)
+                s.expect(name("OWNER with %s" % label), ok(got == want, got), True)
 
     work, pr_head, up_main, up = s.fork_layout()
     for skill in ["swarm-review"] + review_skills():
@@ -481,6 +500,8 @@ def review_gates(s, skill):
     s.expect(name("gate 3 without launches.md"), gate(3), False, says="GATE 3 FAIL")
     write(w + "/launches.md", "hunter-a launch: RETURNED\nhunter-b launch: IN-FLIGHT (spawned 2026-01-01T00:00:00Z)\n")
     s.expect(name("gate 3 with a hunter still in flight"), gate(3), False, says="GATE 3 FAIL")
+    write(w + "/launches.md", "hunter-a launch: IN-FLIGHT (spawned 2026-01-01T00:00:00Z)\nhunter-b launch: RETURNED\n")
+    s.expect(name("gate 3 with hunter-a still in flight"), gate(3), False, says="GATE 3 FAIL")
     write(w + "/launches.md", "hunter-a launch: RETURNED\nhunter-b launch: NOT-LAUNCHED\n")
     s.expect(name("gate 3"), gate(3), True)
     for f in ("hunt-a", "hunt-b", "hunt-self", "findings"):
