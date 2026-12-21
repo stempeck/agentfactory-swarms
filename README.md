@@ -59,6 +59,7 @@ git clone https://github.com/stempeck/agentfactory-swarms .agentfactory/store/pl
 af plugin list                                  # review what would be installed
 af plugin install agentfactory-swarms
 af sling --agent swarm-review --reset "<pull request or branch>"
+af sling --agent swarm-review --reset --var plan=true "<pull request or branch>"    # recommend angles, send none
 af sling --agent review-ripple --reset "<pull request or branch>"    # or a single angle
 af sling --agent review-ripple --reset --var post_review=false "<pull request or branch>"    # mail the report, post nothing
 ```
