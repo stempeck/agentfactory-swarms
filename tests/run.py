@@ -503,10 +503,12 @@ def review_gates(s, skill):
 
     table = "\n\n| # | Severity | Finding | Where | Proof |\n|---|---|---|---|---|\n"
     report = lambda verdict, rows: write(w + "/report.md", "Verdict: " + verdict + table + rows)
-    def judge(n, score, launch="RETURNED"):
-        """Round n's blind review, after n - 1 failed rounds were counted and archived."""
+    stamp = lambda: s.run("grep -E '^(Verdict:|[|])' todos/%s/report.md | cksum" % skill)[1]
+    def judge(n, score, launch="RETURNED", text="Missing: x\nStrongest objection: y\n"):
+        """Round n's blind review, after n - 1 failed rounds were counted and archived. As its brief says,
+        the judge stamps the report it read, with the same command the gates use."""
         write(w + "/blind_review_iteration.txt", "%d\n" % (n - 1))
-        write(w + "/blind_review.md", "Missing: x\nStrongest objection: y\nOverall Confidence Score: %d/10\n" % score)
+        write(w + "/blind_review.md", "%sJudged: %s\nOverall Confidence Score: %d/10\n" % (text, stamp(), score))
         write(w + "/launches.md", "hunter-a launch: RETURNED\nhunter-b launch: RETURNED\njudge launch: %s\n" % launch)
     def gave_up():
         """Three rounds below 8: the third is counted and archived too."""
@@ -569,6 +571,26 @@ def review_gates(s, skill):
     report("Approve", good)
     judge(1, 0, launch="UNAVAILABLE")
     s.expect(name("gate 5 approving when no judge can be started"), gate(5), False, says=no_judge)
+    # Only the judge's last score line counts, anchored and whole (T01).
+    quoted = "Missing: the brief asks for `Overall Confidence Score: N/10`\nStrongest objection: y\n"
+    for label, text, score, should_pass in (
+            ("gate 5 with the score format quoted above a low score", quoted, 4, False),
+            ("gate 5 with an earlier score line above a low score", "Overall Confidence Score: 9/10\nMissing: x\nStrongest objection: y\n", 4, False),
+            ("gate 5 with the score format quoted above a 9", quoted, 9, True)):
+        report("Approve", good)
+        judge(1, score, text=text)
+        s.expect(name(label), gate(5), should_pass, says=() if should_pass else no_judge)
+    # The judge's stamp binds the verdict and the table it scored (T02).
+    changed = "verdict or table changed since it was judged"
+    report("Request changes", with_severity("Blocker"))
+    judge(1, 9)
+    report("Approve", good)
+    s.expect(name("gate 5 after the verdict was rewritten"), gate(5), False, says=changed)
+    judge(1, 9)
+    report("Approve", good.replace("| Consider |", "| Should fix |"))
+    s.expect(name("gate 5 after a table row changed"), gate(5), False, says=changed)
+    write(w + "/blind_review.md", "Missing: x\nStrongest objection: y\nOverall Confidence Score: 9/10\n")
+    s.expect(name("gate 5 without the judge's stamp"), gate(5), False, says=changed)
     report("Approve", good)
     judge(3, 9)
     s.expect(name("gate 5 final"), gate(5), True)
@@ -583,6 +605,16 @@ def review_gates(s, skill):
     s.expect(name("gate 6 without a delivery record"), gate(6), False, says="GATE 6 FAIL")
     write(w + "/delivered.txt", "reply only\n")
     s.expect(name("gate 6"), gate(6), True)
+    passed, judged = w + "/passed.txt", read(w + "/report.md")
+    write(w + "/report.md", judged.replace("| Consider |", "| Should fix |"))
+    s.expect(name("gate 6 after the table changed since gate 5"), gate(6), False, says="GATE 6 FAIL")
+    write(w + "/report.md", judged)
+    record = read(passed) if os.path.exists(passed) else None
+    if record is not None:
+        os.remove(passed)
+    s.expect(name("gate 6 without gate 5's record"), gate(6), False, says="GATE 6 FAIL")
+    if record is not None:
+        write(passed, record)
     s.git("checkout", "-q", "--detach", "origin/feat")
     s.expect(name("gate 6 after the checkout moved"), gate(6), False, says="GATE 6 FAIL")
     s.git("checkout", "-q", "main")

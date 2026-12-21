@@ -47,8 +47,8 @@ A failed gate sends you back to its phase. Never edit a gate or continue past a 
 | 2 | Every changed file is accounted for on the list |
 | 3 | Three hunts are on file and no list row is open |
 | 4 | Every finding is reproduced with a control, traced or dropped |
-| 5 | No Blocker is approved, no finding is left out, and a fresh judge scored the report 8 or higher |
-| 6 | The report is handed over and the checkout is back where it started |
+| 5 | No Blocker is approved, no finding is left out, and a fresh judge scored this verdict and table 8 or higher |
+| 6 | The judged report is handed over and the checkout is back where it started |
 
 ### Phase 0: Freeze the target
 
@@ -224,7 +224,7 @@ Every finding you did not drop has its number in the table; findings with one ca
 
 Then start a new agent that has seen none of your work, with no model override:
 
-> You are judging a review. You have only the question "Should this change have this shape at all?", the request `[W]/request.md`, the change `[W]/change.diff` and the report `[W]/report.md`. Read no other file in that folder. Read code with `git -C [ROOT] show [HEAD_SHA]:<path>`. To run anything, make your own copy: `mkdir -p [W]/scratch/judge-[round] && git -C [ROOT] archive [HEAD_SHA] | tar -x -C [W]/scratch/judge-[round]`, then `( cd [W]/scratch/judge-[round] && git init -q && { git remote add origin "$(git -C [ROOT] remote get-url origin)" 2>/dev/null || true; } && git add -A && git -c user.name=r -c user.email=r@r commit -qm copy )`. Start anything that keeps running in the background with one command that also records its pid and start time: `( cd <your copy> && <command> ) >/dev/null 2>&1 & echo "$! $(ps -o lstart= -p $! | tr -s ' ' | sed 's/^ *//; s/ *$//')" >> [W]/scratch/pids.txt`. (1) Rerun the most serious finding using only the report, or its strongest check if it has no findings. (2) Choose the three places in this change most likely to fail the question and check them yourself. (3) Decide: if everything in the report were fixed, would the answer to the question be good? Score 1 to 10. A real problem the report misses caps it at 7. A finding that does not reproduce caps it at 5. Write `[W]/blind_review.md`: a `Missing:` list; a line `Strongest objection:` with the best remaining reason the verdict could be wrong; and a last line `Overall Confidence Score: N/10`.
+> You are judging a review. You have only the question "Should this change have this shape at all?", the request `[W]/request.md`, the change `[W]/change.diff` and the report `[W]/report.md`. Read no other file in that folder. Read code with `git -C [ROOT] show [HEAD_SHA]:<path>`. To run anything, make your own copy: `mkdir -p [W]/scratch/judge-[round] && git -C [ROOT] archive [HEAD_SHA] | tar -x -C [W]/scratch/judge-[round]`, then `( cd [W]/scratch/judge-[round] && git init -q && { git remote add origin "$(git -C [ROOT] remote get-url origin)" 2>/dev/null || true; } && git add -A && git -c user.name=r -c user.email=r@r commit -qm copy )`. Start anything that keeps running in the background with one command that also records its pid and start time: `( cd <your copy> && <command> ) >/dev/null 2>&1 & echo "$! $(ps -o lstart= -p $! | tr -s ' ' | sed 's/^ *//; s/ *$//')" >> [W]/scratch/pids.txt`. (1) Rerun the most serious finding using only the report, or its strongest check if it has no findings. (2) Choose the three places in this change most likely to fail the question and check them yourself. (3) Decide: if everything in the report were fixed, would the answer to the question be good? Score 1 to 10. A real problem the report misses caps it at 7. A finding that does not reproduce caps it at 5. Write `[W]/blind_review.md`: a `Missing:` list; a line `Strongest objection:` with the best remaining reason the verdict could be wrong; a line `Judged:` followed by the output of `grep -E '^(Verdict:|[|])' [W]/report.md | cksum`; and a last line `Overall Confidence Score: N/10`.
 
 Write `judge launch: IN-FLIGHT (spawned <UTC time read from date -u>)` to `launches.md` the moment you start it, and change the line to `RETURNED` when its completion message arrives, or to `UNAVAILABLE` if no judge can be started. The Phase 3 rules for `IN-FLIGHT` apply. Then copy its strongest objection into "What could still change this verdict". At 8 or higher you may correct wording, but changing the verdict or a table needs a **new** judge. Below 8, record the round and keep the review: `R=$(( $(cat todos/review-design/blind_review_iteration.txt 2>/dev/null || echo 0) + 1 )); echo "$R" > todos/review-design/blind_review_iteration.txt; mv todos/review-design/blind_review.md todos/review-design/blind_review_attempt_$R.md`. Then add what is missing to `list.md` and `findings.md` as `OPEN`, settle it through Gates 3 and 4, update the report, and start a new judge, with its launch line back at `IN-FLIGHT`. Never argue with a judge or round up a 7. After three rounds below 8, or if no judge can be started (write the error and `Overall Confidence Score: 0/10` to `blind_review.md`), the verdict is `Incomplete` and the report lists what is missing.
 
@@ -245,12 +245,15 @@ grep -q '^Verdict: Approve' "$R" && printf '%s\n' "$SEV" | grep -qx Blocker && {
 for F in $(grep -E '^F[0-9]+ \| (REPRODUCED|TRACED) ' "$W/findings.md" | cut -d' ' -f1); do
   grep -qE "^\|[^|]*${F}([^0-9]|\$)" "$R" || { echo "not in the report table: $F"; BAD=1; }
 done
-S=$(grep "Overall Confidence Score:" "$W/blind_review.md" 2>/dev/null | grep -oE '[0-9]+' | head -1); echo "score: ${S:-none}"
+S=$(sed -nE 's@^Overall Confidence Score: ([0-9]+)/10[[:space:]]*$@\1@p' "$W/blind_review.md" 2>/dev/null | tail -n 1); echo "score: ${S:-none}"
 grep -qE '^judge launch: (RETURNED|UNAVAILABLE)' "$W/launches.md" 2>/dev/null || { echo "the judge's launch is not accounted for"; BAD=1; }
+NOW=$(grep -E '^(Verdict:|[|])' "$R" | cksum)
 if [ "${S:-0}" -lt 8 ]; then
   { [ "$(cat "$W/blind_review_iteration.txt" 2>/dev/null || echo 0)" -ge 3 ] || grep -q '^judge launch: UNAVAILABLE' "$W/launches.md" 2>/dev/null; } && grep -q '^Verdict: Incomplete$' "$R" || { echo "no judge accepted this"; BAD=1; }
+else
+  [ "$(sed -n 's/^Judged: *//p' "$W/blind_review.md" 2>/dev/null | tail -n 1)" = "$NOW" ] || { echo "verdict or table changed since it was judged"; BAD=1; }
 fi
-[ "$BAD" = 0 ] && echo "GATE 5 PASS" || { echo "GATE 5 FAIL"; false; }
+[ "$BAD" = 0 ] && echo "$NOW" > "$W/passed.txt" && echo "GATE 5 PASS" || { echo "GATE 5 FAIL"; false; }
 ```
 
 ### Phase 6: Hand it over
@@ -282,5 +285,5 @@ Before handing it over, check the report once more. `Reviewed commit:` is `HEAD_
 
 ```bash
 . todos/review-design/target.env
-[ ! -e "$W/scratch" ] && [ -s "$W/delivered.txt" ] && [ "$(git -C "$ROOT" rev-parse HEAD)" = "$START" ] && echo "GATE 6 PASS" || { echo "GATE 6 FAIL"; false; }
+[ ! -e "$W/scratch" ] && [ -s "$W/delivered.txt" ] && [ "$(cat "$W/passed.txt" 2>/dev/null)" = "$(grep -E '^(Verdict:|[|])' "$W/report.md" | cksum)" ] && [ "$(git -C "$ROOT" rev-parse HEAD)" = "$START" ] && echo "GATE 6 PASS" || { echo "GATE 6 FAIL"; false; }
 ```
