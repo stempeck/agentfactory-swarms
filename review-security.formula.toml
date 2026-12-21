@@ -19,7 +19,7 @@ code changes. The only external action is one posted review, unless `post_review
 | Input | Required | Meaning |
 |---|---|---|
 | `target` | yes | Pull request (URL, `owner/repo#N` or number) or branch name. `af sling --agent review-security "<target>"` fills it from the positional text. |
-| `post_review` | no, default `true` | `true`: post the report to the pull request as one review, each finding on its line. `false`: only mail it to the agent that sent you. rapid-review sends `false`, because it posts one combined review. |
+| `post_review` | no, default `true` | `true`: post the report to the pull request as one review, each finding on its line. `false`: only mail it to the agent that sent you. swarm-review sends `false`, because it posts one combined review. |
 
 ## Ground rules
 
@@ -156,31 +156,31 @@ if [ -e "$W" ]; then rm -rf todos/review-security/scratch; A="$W.$(date +%s).$$"
 mkdir -p "$W/proof" "$W/scratch" && echo '*' > "$W/.gitignore"
 ROOT=$(git rev-parse --show-toplevel); START=$(git rev-parse HEAD); PR=; REPO=
 OWNER=no; [ "$(cat .runtime/worktree_owner 2>/dev/null)" = true ] && [ -s "$W.branch" ] && OWNER=yes
-# shared with rapid-review: begin
+# shared with swarm-review: begin
 case "$T" in *[!0-9]*) PR=$(printf '%s' "$T" | sed -nE 's@.*(/pull/|#)([0-9]+)([/?#].*)?$@\2@p');; *) PR=$T;; esac
 if [ -n "$PR" ]; then
   REPO=$(printf '%s' "$T" | sed -nE 's@^((https?://)?(www\.)?github\.com/)?([^/]+/[^/#]+)(/pull/|#)[0-9]+.*@\4@p')
   case "$T" in *://*|*/pull/*) [ -n "$REPO" ] || { echo "$T is not a github.com pull request URL; give owner/repo#N or the number: stop"; exit 1; };; esac
   REPO=${REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
-# shared with rapid-review: end
+# shared with swarm-review: end
   gh pr view "$PR" --repo "$REPO" --json state,title,body,url,headRefName,headRefOid,baseRefName,closingIssuesReferences > "$W/pr.json" || { echo "cannot read the pull request: stop"; exit 1; }
-# shared with rapid-review: begin
+# shared with swarm-review: begin
   HEAD_SHA=$(jq -r .headRefOid "$W/pr.json"); BASE=$(jq -r .baseRefName "$W/pr.json"); URL=$(jq -r .url "$W/pr.json"); URL=${URL%/pull/*}
   for R in $(git remote); do case "$(git remote get-url "$R")" in *[:/]$REPO|*[:/]$REPO.git) URL=$(git remote get-url "$R"); break;; esac; done
   BASE_REF=$(git ls-remote "$URL" "refs/heads/$BASE" | cut -f1)
   git fetch -q --no-write-fetch-head "$URL" "pull/$PR/head" "refs/heads/$BASE" && git cat-file -e "$HEAD_SHA^{commit}" && git cat-file -e "$BASE_REF^{commit}" || { echo "fetch failed: stop"; exit 1; }
-# shared with rapid-review: end
+# shared with swarm-review: end
   for U in $(jq -r '.closingIssuesReferences[].url' "$W/pr.json"); do
     gh issue view "$U" --json title,body,comments --jq '.title, .body, .comments[].body'
   done > "$W/request.md"
 else
-# shared with rapid-review: begin
+# shared with swarm-review: begin
   BASE_REF=$(git symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main); BASE=${BASE_REF#origin/}
   git fetch -q --no-write-fetch-head origin "$T" "$BASE"
   LOCAL_SHA=$(git rev-parse -q --verify "refs/heads/$T^{commit}"); ORIGIN_SHA=$(git rev-parse -q --verify "refs/remotes/origin/$T^{commit}")
   HEAD_SHA=${LOCAL_SHA:-${ORIGIN_SHA:-$(git rev-parse -q --verify "$T^{commit}")}}
   [ -n "$LOCAL_SHA" ] && [ -n "$ORIGIN_SHA" ] && [ "$LOCAL_SHA" != "$ORIGIN_SHA" ] && echo "local $T is at $LOCAL_SHA but origin/$T is at $ORIGIN_SHA: reviewing the local branch, say so in the report"
-# shared with rapid-review: end
+# shared with swarm-review: end
 fi
 BASE_SHA=$(git merge-base "$BASE_REF" "$HEAD_SHA")
 printf '%s=%q\n' T "$T" W "$W" ROOT "$ROOT" START "$START" PR "$PR" REPO "$REPO" BASE "$BASE" BASE_REF "$BASE_REF" BASE_SHA "$BASE_SHA" HEAD_SHA "$HEAD_SHA" LOCAL_SHA "$LOCAL_SHA" ORIGIN_SHA "$ORIGIN_SHA" OWNER "$OWNER" > "$W/target.env"

@@ -262,8 +262,8 @@ def freezing(s):
     side_local, side_origin = s.git("rev-parse", "refs/heads/side"), s.git("rev-parse", "origin/side")
     topic = s.git("rev-parse", "refs/heads/topic")
     fetch_head = os.path.join(s.root, ".git", "FETCH_HEAD")
-    for skill in ["rapid-review"] + review_skills():
-        review = skill != "rapid-review"
+    for skill in ["swarm-review"] + review_skills():
+        review = skill != "swarm-review"
         gate = blocks(skill)["GATE 0"]
         w = os.path.join(s.root, "todos", skill)
         name = lambda text: "%s %s" % (skill, text)
@@ -369,7 +369,7 @@ def freezing(s):
             s.expect(name("a branch has no request yet"), s.run(gate), False, says="GATE 0 FAIL")
 
     work, pr_head, up_main, up = s.fork_layout()
-    for skill in ["rapid-review"] + review_skills():
+    for skill in ["swarm-review"] + review_skills():
         name = lambda text: "%s %s" % (skill, text)
         refs = s.git("for-each-ref", cwd=work)
         out = s.freeze(skill, PR, cwd=work, STUB_HEAD=pr_head)
@@ -581,12 +581,12 @@ def review_gates(s, skill):
     s.expect(name("leaves the project clean"), ok(not status, status), True)
 
 
-def rapid_review_gates(s):
-    skill = "rapid-review"
+def swarm_review_gates(s):
+    skill = "swarm-review"
     b = blocks(skill)
     w = os.path.join(s.root, "todos", skill)
     gate = lambda i: s.run(b["GATE %d" % i])
-    name = lambda text: "rapid-review " + text
+    name = lambda text: "swarm-review " + text
     text = read(os.path.join(SKILLS, skill, "SKILL.md"))
     publish, gate4 = text.find("publish it as one review"), text.find("### GATE 4")
     s.expect(name("publishes only after gate 4"), ok(-1 < gate4 < publish, "publish at %d, GATE 4 at %d" % (publish, gate4)), True)
@@ -782,15 +782,15 @@ def check_script(s):
     def new_angle():
         shutil.copytree(os.path.join(tree, "skills/review-ripple"), os.path.join(tree, "skills/review-docs"))
         edit("skills/review-docs/SKILL.md", "review-ripple", "review-docs", count=-1)
-    case("refuses a review skill rapid-review does not weigh", new_angle, False,
-         ("review-docs is not in rapid-review's Gate 1 list", "review-docs is not in rapid-review's Phase 1 table"))
-    case("refuses an angle dropped from rapid-review's Gate 1 list", lambda: edit("skills/rapid-review/SKILL.md", " performance fixes; do", " performance; do"), False, "review-fixes is not in rapid-review's Gate 1 list")
-    case("refuses an angle rapid-review's Gate 1 list has no skill for", lambda: edit("skills/rapid-review/SKILL.md", " performance fixes; do", " performance fixes docs; do"), False, "rapid-review's Gate 1 list names review-docs, which has no skill")
-    case("refuses an angle dropped from rapid-review's Phase 1 table", lambda: edit("skills/rapid-review/SKILL.md", "| review-fixes | Has earlier review comments |\n", ""), False, "review-fixes is not in rapid-review's Phase 1 table")
+    case("refuses a review skill swarm-review does not weigh", new_angle, False,
+         ("review-docs is not in swarm-review's Gate 1 list", "review-docs is not in swarm-review's Phase 1 table"))
+    case("refuses an angle dropped from swarm-review's Gate 1 list", lambda: edit("skills/swarm-review/SKILL.md", " performance fixes; do", " performance; do"), False, "review-fixes is not in swarm-review's Gate 1 list")
+    case("refuses an angle swarm-review's Gate 1 list has no skill for", lambda: edit("skills/swarm-review/SKILL.md", " performance fixes; do", " performance fixes docs; do"), False, "swarm-review's Gate 1 list names review-docs, which has no skill")
+    case("refuses an angle dropped from swarm-review's Phase 1 table", lambda: edit("skills/swarm-review/SKILL.md", "| review-fixes | Has earlier review comments |\n", ""), False, "review-fixes is not in swarm-review's Phase 1 table")
     case("refuses Phase 6 differing in one review skill", lambda: edit("skills/review-intent/SKILL.md", 'echo "target unchanged"', 'echo "unchanged"'), False, "review-intent: its ")
-    case("refuses rapid-review's shared Phase 0 lines differing", lambda: edit("skills/rapid-review/SKILL.md", "*) PR=$T;; esac", '*) PR="$T";; esac'), False, "rapid-review: its shared Phase 0 lines differ")
-    case("refuses the review skills' shared lines changing without rapid-review", lambda: [edit("skills/%s/SKILL.md" % d, "*) PR=$T;; esac", '*) PR="$T";; esac') for d in reviews()], False, "rapid-review: its shared Phase 0 lines differ")
-    case("refuses rapid-review without its shared Phase 0 lines", lambda: edit("skills/rapid-review/SKILL.md", re.compile(r"^.*# shared with rapid-review: (begin|end)\n", re.M), "", need=False), False, "rapid-review: its shared Phase 0 lines differ")
+    case("refuses swarm-review's shared Phase 0 lines differing", lambda: edit("skills/swarm-review/SKILL.md", "*) PR=$T;; esac", '*) PR="$T";; esac'), False, "swarm-review: its shared Phase 0 lines differ")
+    case("refuses the review skills' shared lines changing without swarm-review", lambda: [edit("skills/%s/SKILL.md" % d, "*) PR=$T;; esac", '*) PR="$T";; esac') for d in reviews()], False, "swarm-review: its shared Phase 0 lines differ")
+    case("refuses swarm-review without its shared Phase 0 lines", lambda: edit("skills/swarm-review/SKILL.md", re.compile(r"^.*# shared with swarm-review: (begin|end)\n", re.M), "", need=False), False, "swarm-review: its shared Phase 0 lines differ")
 
 
 def job(shell, part):
@@ -799,8 +799,8 @@ def job(shell, part):
         s.setup()
         if part == "freeze":
             freezing(s)
-        elif part == "rapid-review":
-            rapid_review_gates(s)
+        elif part == "swarm-review":
+            swarm_review_gates(s)
         elif part == "check.sh":
             check_script(s)
         else:
@@ -924,7 +924,7 @@ def harness(shell):
 
         derive = globals().get("angles")
         fake = os.path.join(scratch, "skills")
-        for d in ("review-b", "review-a", "rapid-review"):
+        for d in ("review-b", "review-a", "swarm-review"):
             os.makedirs(os.path.join(fake, d))
         write(os.path.join(fake, "review-c.md"), "")
         r.expect("the angles come from the skill directories", ok(derive and derive(fake) == ["a", "b"] and ANGLES == derive(SKILLS), "no derivation"), True)
@@ -949,7 +949,7 @@ def main():
         print(stop)
         sys.exit(2)
     selftests = [harness(sh) for sh in unique]
-    parts = ["freeze", "rapid-review", "check.sh"] + review_skills()
+    parts = ["freeze", "swarm-review", "check.sh"] + review_skills()
     jobs = [(sh, p) for sh in unique for p in parts]
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as pool:
         results = selftests + list(pool.map(lambda j: job(*j), jobs))

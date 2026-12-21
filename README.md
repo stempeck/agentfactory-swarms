@@ -10,7 +10,7 @@ No single reviewer reliably asks every question at once, so each angle gets its 
 
 | Agent | Its question |
 |---|---|
-| `rapid-review` | Which of the angles below does this change need? It sends them, waits and combines their reports. |
+| `swarm-review` | Which of the angles below does this change need? It sends them, waits and combines their reports. |
 | `review-intent` | Does it do what was asked, all of it and nothing else, and does that solve the problem? |
 | `review-correctness` | What input or state makes the code give the wrong answer? |
 | `review-failure` | When something fails halfway, runs twice or runs at the same time, what is left behind? |
@@ -30,7 +30,7 @@ Each review ends with a report: verdict first, every finding with a reproduction
 
 - **A review runs the change's code.** Hunters and judges build the change and run its tests and scripts in throwaway copies, with your environment and your `gh` login. Only review changes whose code you would run yourself.
 - **Reviews never change the project.** They do not commit, push, stash or open pull requests. An agent that owns its worktree runs the project's code in place and restores its branch in the same command; everything else runs in throwaway copies.
-- **The agents post to the pull request by default.** They post one review, each finding on its line, unless slung with `--var post_review=false`, which only mails the report to whoever sent the agent. rapid-review's reviewers never post: rapid-review posts one combined review. The skills publish only when you ask with `post`.
+- **The agents post to the pull request by default.** They post one review, each finding on its line, unless slung with `--var post_review=false`, which only mails the report to whoever sent the agent. swarm-review's reviewers never post: swarm-review posts one combined review. The skills publish only when you ask with `post`.
 - **Reviews cost more than a single pass.** Each one starts two hunters and at least one judge as separate agents.
 
 The review procedures need `git`, `gh` (for pull requests) and `jq`.
@@ -40,14 +40,14 @@ The review procedures need `git`, `gh` (for pull requests) and `jq`.
 Copy the skills you want into your project's `.claude/skills/`:
 
 ```bash
-cp -R skills/review-ripple skills/rapid-review /path/to/your/project/.claude/skills/
+cp -R skills/review-ripple skills/swarm-review /path/to/your/project/.claude/skills/
 ```
 
 Then, in that project:
 
 ```
 /review-ripple 42                      # a pull request number, owner/repo#42, a pull request URL, or a branch
-/rapid-review my-branch plan           # recommend the angles without running them
+/swarm-review my-branch plan           # recommend the angles without running them
 ```
 
 ## Installing as an agentfactory plugin
@@ -58,7 +58,7 @@ Install the agents as described in agentfactory's plugin guide (`USING_PLUGINS.m
 git clone https://github.com/stempeck/agentfactory-swarms .agentfactory/store/plugins/agentfactory-swarms
 af plugin list                                  # review what would be installed
 af plugin install agentfactory-swarms
-af sling --agent rapid-review --reset "<pull request or branch>"
+af sling --agent swarm-review --reset "<pull request or branch>"
 af sling --agent review-ripple --reset "<pull request or branch>"    # or a single angle
 af sling --agent review-ripple --reset --var post_review=false "<pull request or branch>"    # mail the report, post nothing
 ```
@@ -93,8 +93,8 @@ Both run in CI on Linux and macOS. The tests need Python 3.9 or later, `git` 2.3
 
 1. Write its question and what counts as proof. If that proof is the same kind an existing angle uses, extend that angle instead.
 2. Copy an existing `skills/review-*` skill and change only the angle: the description, question, proof, "not your job", expectations, list, three starting points, how to prove, and traps. Phase 0 and the gates must stay identical, and `scripts/check.sh` fails if they differ.
-3. Add the angle to the table and to Gate 1 in `skills/rapid-review/SKILL.md`. `scripts/check.sh` fails if either misses it, and `tests/run.py` finds the new skill by its directory.
-4. Write its agent: copy an existing top-level `review-*.formula.toml` to `<angle>.formula.toml`, carry over the same changes, and set `formula` to the new name. Add the angle to the table and to the `for A in` list in `rapid-review.formula.toml`. Nothing checks this step: `scripts/check.sh` checks only a formula's name, its `formula` field and that it declares no `skills`, and `tests/run.py` never reads a formula.
+3. Add the angle to the table and to Gate 1 in `skills/swarm-review/SKILL.md`. `scripts/check.sh` fails if either misses it, and `tests/run.py` finds the new skill by its directory.
+4. Write its agent: copy an existing top-level `review-*.formula.toml` to `<angle>.formula.toml`, carry over the same changes, and set `formula` to the new name. Add the angle to the table and to the `for A in` list in `swarm-review.formula.toml`. Nothing checks this step: `scripts/check.sh` checks only a formula's name, its `formula` field and that it declares no `skills`, and `tests/run.py` never reads a formula.
 5. Keep the ground rules near the top of the skill. Only the beginning of a skill survives context compaction, which is why each one starts with an instruction to read the file again afterwards.
 
 ## License

@@ -1,11 +1,11 @@
 ---
-name: rapid-review
+name: swarm-review
 description: "Decides which review angles a branch or pull request needs, slings one review agent per angle, waits for them and combines their reports. Use when asked to review a branch or PR without a named angle, when asked which reviews would help, or to run several review-* agents on the same change."
 argument-hint: "<pull request or branch> [plan] [post]"
 allowed-tools: Read, Grep, Glob, Bash, Write, Edit, Agent
 ---
 
-# Rapid review
+# Swarm review
 
 **The question:** Which review angles does this change need?
 **Not your job:** Reviewing it. You choose, send, wait and combine.
@@ -31,7 +31,7 @@ Invocation: $ARGUMENTS
 
 ## Outputs
 
-Everything goes in `todos/rapid-review/`. The deliverable is `report.md`.
+Everything goes in `todos/swarm-review/`. The deliverable is `report.md`.
 
 ## Phase Gate Enforcement
 
@@ -47,38 +47,38 @@ A gate that fails sends you back to its phase. Never continue past a failed one.
 
 ### Phase 0: Freeze the target
 
-Write the target, exactly as given and nothing else, to `todos/rapid-review.target` with the Write tool, never through the shell: it is untrusted text. Then run this block.
+Write the target, exactly as given and nothing else, to `todos/swarm-review.target` with the Write tool, never through the shell: it is untrusted text. Then run this block.
 
 ```bash
-T=$(cat todos/rapid-review.target); rm -f todos/rapid-review.target
+T=$(cat todos/swarm-review.target); rm -f todos/swarm-review.target
 case "$T" in ''|*[[:space:]]*|*[\'\"\`\$\\]*|*/issues/*) echo "the target must be one pull request or branch name, with no space, quote, \$, backslash or issue URL: stop"; exit 1;; esac
-W="$(pwd)/todos/rapid-review"
+W="$(pwd)/todos/swarm-review"
 if [ -e "$W" ]; then mv "$W" "$W.$(date +%s).$$" || { echo "cannot move the previous run aside: stop"; exit 1; }; fi
 mkdir -p "$W/reports" && echo '*' > "$W/.gitignore"
 ROOT=$(git rev-parse --show-toplevel); PR=; REPO=
-# shared with rapid-review: begin
+# shared with swarm-review: begin
 case "$T" in *[!0-9]*) PR=$(printf '%s' "$T" | sed -nE 's@.*(/pull/|#)([0-9]+)([/?#].*)?$@\2@p');; *) PR=$T;; esac
 if [ -n "$PR" ]; then
   REPO=$(printf '%s' "$T" | sed -nE 's@^((https?://)?(www\.)?github\.com/)?([^/]+/[^/#]+)(/pull/|#)[0-9]+.*@\4@p')
   case "$T" in *://*|*/pull/*) [ -n "$REPO" ] || { echo "$T is not a github.com pull request URL; give owner/repo#N or the number: stop"; exit 1; };; esac
   REPO=${REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
-# shared with rapid-review: end
+# shared with swarm-review: end
   gh pr view "$PR" --repo "$REPO" --json state,title,url,headRefOid,baseRefName,mergeable,comments,reviews > "$W/pr.json" || { echo "cannot read the pull request: stop"; exit 1; }
-# shared with rapid-review: begin
+# shared with swarm-review: begin
   HEAD_SHA=$(jq -r .headRefOid "$W/pr.json"); BASE=$(jq -r .baseRefName "$W/pr.json"); URL=$(jq -r .url "$W/pr.json"); URL=${URL%/pull/*}
   for R in $(git remote); do case "$(git remote get-url "$R")" in *[:/]$REPO|*[:/]$REPO.git) URL=$(git remote get-url "$R"); break;; esac; done
   BASE_REF=$(git ls-remote "$URL" "refs/heads/$BASE" | cut -f1)
   git fetch -q --no-write-fetch-head "$URL" "pull/$PR/head" "refs/heads/$BASE" && git cat-file -e "$HEAD_SHA^{commit}" && git cat-file -e "$BASE_REF^{commit}" || { echo "fetch failed: stop"; exit 1; }
-# shared with rapid-review: end
+# shared with swarm-review: end
   jq -r '"state=\(.state) mergeable=\(.mergeable) comments=\(.comments|length) reviews=\(.reviews|length)"' "$W/pr.json"
 else
-# shared with rapid-review: begin
+# shared with swarm-review: begin
   BASE_REF=$(git symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main); BASE=${BASE_REF#origin/}
   git fetch -q --no-write-fetch-head origin "$T" "$BASE"
   LOCAL_SHA=$(git rev-parse -q --verify "refs/heads/$T^{commit}"); ORIGIN_SHA=$(git rev-parse -q --verify "refs/remotes/origin/$T^{commit}")
   HEAD_SHA=${LOCAL_SHA:-${ORIGIN_SHA:-$(git rev-parse -q --verify "$T^{commit}")}}
   [ -n "$LOCAL_SHA" ] && [ -n "$ORIGIN_SHA" ] && [ "$LOCAL_SHA" != "$ORIGIN_SHA" ] && echo "local $T is at $LOCAL_SHA but origin/$T is at $ORIGIN_SHA: reviewing the local branch, say so in the report"
-# shared with rapid-review: end
+# shared with swarm-review: end
 fi
 BASE_SHA=$(git merge-base "$BASE_REF" "$HEAD_SHA")
 if gh pr list ${REPO:+"--repo=$REPO"} --state open --limit 100 --json number,headRefName,files,changedFiles > "$W/open-prs.json" 2>/dev/null; then
@@ -96,7 +96,7 @@ echo "commits on $BASE since the branch started: $(git rev-list --count "$BASE_S
 ### GATE 0: Target frozen
 
 ```bash
-. todos/rapid-review/target.env
+. todos/swarm-review/target.env
 [ -s "$W/change.diff" ] && [ -n "$HEAD_SHA" ] && echo "GATE 0 PASS" || { echo "GATE 0 FAIL"; false; }
 ```
 
@@ -132,7 +132,7 @@ In the background, with no model override, start one agent as a second chooser. 
 ### GATE 1: Every angle answered twice
 
 ```bash
-. todos/rapid-review/target.env
+. todos/swarm-review/target.env
 BAD=0
 for A in intent correctness failure ripple tests security design compat operations merge performance fixes; do
   for P in a b; do grep -qE "^\| review-$A \| (SEND \| [^ |]|SKIP \| .*\`[^\`]+\`)" "$W/plan-$P.md" || { echo "plan-$P has no answer for review-$A"; BAD=1; }; done
@@ -163,7 +163,7 @@ Send in the order of the table. `post_review=false` keeps each reviewer from pos
 ### GATE 2: Every chosen angle has a status
 
 ```bash
-. todos/rapid-review/target.env
+. todos/swarm-review/target.env
 BAD=0
 for A in $(cat "$W/plan-a.md" "$W/plan-b.md" | grep '| SEND |' | cut -d' ' -f2 | sort -u); do
   if [ -e "$W/sent.md" ]; then grep -qE "^\| $A \| (SENT|WAITING|MISSING|FAILED|DONE|LOST) \|" "$W/sent.md"; else grep -q "$A" "$W/report.md"; fi || { echo "no status for $A"; BAD=1; }
@@ -190,7 +190,7 @@ af agents list --json | jq -r '.[] | select(.name | startswith("review-")) | "\(
 ### GATE 3: Everyone accounted for
 
 ```bash
-. todos/rapid-review/target.env
+. todos/swarm-review/target.env
 BAD=0; [ -s "$W/sent.md" ] || { echo "no sent.md: no reviewer was sent"; BAD=1; }
 grep -E '\| (SENT|WAITING) \|' "$W/sent.md" && BAD=1
 for A in $(grep '| DONE |' "$W/sent.md" | cut -d' ' -f2); do
@@ -211,7 +211,7 @@ The verdict follows this rule and nothing else:
 3. Otherwise: **Approve**.
 
 ```markdown
-# rapid-review: <target>
+# swarm-review: <target>
 Verdict: Approve | Request changes | Incomplete
 Reviewed commit: <HEAD_SHA>
 
@@ -228,7 +228,7 @@ Write it to `report.md`. Hand it over in Phase 5, after Gate 4 passes: a publish
 ### GATE 4: The verdict follows the rule
 
 ```bash
-. todos/rapid-review/target.env
+. todos/swarm-review/target.env
 BAD=0; WANT=Approve
 [ -s "$W/sent.md" ] || { echo "no sent.md: no reviewer was sent"; BAD=1; }
 for A in $(cat "$W/plan-a.md" "$W/plan-b.md" | grep '| SEND |' | cut -d' ' -f2 | sort -u); do
@@ -258,4 +258,4 @@ grep -q "^Verdict: $WANT\$" "$W/report.md" || { echo "the rule gives: $WANT"; BA
 
 ### Phase 5: Hand it over
 
-Give the report Gate 4 passed as your reply. If another agent sent you, mail it the whole text too. Only if `post` was given and the pull request is open, publish it as one review, event `COMMENT`, with each finding on the line that causes it, or in the body when that line is not in the change. If `report.md` already has a `Review URL:` line, the review is posted: never post a second one. Otherwise write the payload to `todos/rapid-review/review-payload.json` and post it so the same command records it: `. todos/rapid-review/target.env && gh api "repos/$REPO/pulls/$PR/reviews" --input todos/rapid-review/review-payload.json | jq -r 'select(.html_url != null) | "Review URL: \(.html_url) (review id \(.id), commit \(.commit_id))"' >> todos/rapid-review/report.md && tail -1 todos/rapid-review/report.md`. HTTP 422 means a comment's line is not in the change: move that finding to the body, and do not retry blindly.
+Give the report Gate 4 passed as your reply. If another agent sent you, mail it the whole text too. Only if `post` was given and the pull request is open, publish it as one review, event `COMMENT`, with each finding on the line that causes it, or in the body when that line is not in the change. If `report.md` already has a `Review URL:` line, the review is posted: never post a second one. Otherwise write the payload to `todos/swarm-review/review-payload.json` and post it so the same command records it: `. todos/swarm-review/target.env && gh api "repos/$REPO/pulls/$PR/reviews" --input todos/swarm-review/review-payload.json | jq -r 'select(.html_url != null) | "Review URL: \(.html_url) (review id \(.id), commit \(.commit_id))"' >> todos/swarm-review/report.md && tail -1 todos/swarm-review/report.md`. HTTP 422 means a comment's line is not in the change: move that finding to the body, and do not retry blindly.

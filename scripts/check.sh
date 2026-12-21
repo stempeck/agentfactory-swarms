@@ -66,27 +66,27 @@ for d in $(find skills -mindepth 1 -maxdepth 1 -type d -name 'review-*' | sort);
 	fi
 done
 
-# rapid-review weighs every angle, so its Gate 1 list and its Phase 1 table
+# swarm-review weighs every angle, so its Gate 1 list and its Phase 1 table
 # must name exactly the review skills there are.
-rapid=skills/rapid-review/SKILL.md
+swarm=skills/swarm-review/SKILL.md
 angles=$(find skills -mindepth 1 -maxdepth 1 -type d -name 'review-*' | sed 's@^skills/@@' | sort)
-listed=$(sed -nE 's/^for A in ([a-z ]+); do$/\1/p' "$rapid" | head -n 1 | tr ' ' '\n' | sed '/^$/d; s/^/review-/' | sort)
-table=$(sed -nE 's/^\| (review-[a-z]+) \|.*/\1/p' "$rapid" | sort -u)
+listed=$(sed -nE 's/^for A in ([a-z ]+); do$/\1/p' "$swarm" | head -n 1 | tr ' ' '\n' | sed '/^$/d; s/^/review-/' | sort)
+table=$(sed -nE 's/^\| (review-[a-z]+) \|.*/\1/p' "$swarm" | sort -u)
 for a in $(printf '%s\n' "$angles"); do
-	printf '%s\n' "$listed" | grep -qx "$a" || problem "$a is not in rapid-review's Gate 1 list"
-	printf '%s\n' "$table" | grep -qx "$a" || problem "$a is not in rapid-review's Phase 1 table"
+	printf '%s\n' "$listed" | grep -qx "$a" || problem "$a is not in swarm-review's Gate 1 list"
+	printf '%s\n' "$table" | grep -qx "$a" || problem "$a is not in swarm-review's Phase 1 table"
 done
 for a in $(printf '%s\n' "$listed"); do
-	printf '%s\n' "$angles" | grep -qx "$a" || problem "rapid-review's Gate 1 list names $a, which has no skill"
+	printf '%s\n' "$angles" | grep -qx "$a" || problem "swarm-review's Gate 1 list names $a, which has no skill"
 done
 for a in $(printf '%s\n' "$table"); do
-	printf '%s\n' "$angles" | grep -qx "$a" || problem "rapid-review's Phase 1 table names $a, which has no skill"
+	printf '%s\n' "$angles" | grep -qx "$a" || problem "swarm-review's Phase 1 table names $a, which has no skill"
 done
 
-# rapid-review repeats the review skills' target parser and branch resolver.
-# The lines between its "shared with rapid-review" markers must stay identical.
-shared() { awk '/# shared with rapid-review: begin/ { on = 1 } on; /# shared with rapid-review: end/ { on = 0 }' "$1"; }
-ours=$(shared "$rapid")
-{ [ -n "$ours" ] && [ -n "$first" ] && [ "$ours" = "$(shared "skills/$first/SKILL.md")" ]; } || problem "rapid-review: its shared Phase 0 lines differ from ${first:-the review skills}"
+# swarm-review repeats the review skills' target parser and branch resolver.
+# The lines between its "shared with swarm-review" markers must stay identical.
+shared() { awk '/# shared with swarm-review: begin/ { on = 1 } on; /# shared with swarm-review: end/ { on = 0 }' "$1"; }
+ours=$(shared "$swarm")
+{ [ -n "$ours" ] && [ -n "$first" ] && [ "$ours" = "$(shared "skills/$first/SKILL.md")" ]; } || problem "swarm-review: its shared Phase 0 lines differ from ${first:-the review skills}"
 
 [ "$fail" = 0 ] && echo "check passed" || exit 1
