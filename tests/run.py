@@ -30,8 +30,8 @@ PR = "7"
 # `repo view` answers $STUB_CURRENT, `pr list` prints $STUB_OPEN_PRS cut to --limit, and every
 # call is appended to $STUB_LOG. `api` with `--input` is a post: it adds one to the count in
 # $STUB_POSTS and answers as GitHub does, or with $STUB_API_FAIL as an HTTP 422, or, with
-# $STUB_API_LOST, with nothing at all (accepted, but the answer never arrived). Any other `api`
-# call lists $STUB_REVIEWS.
+# $STUB_API_LOST, with nothing at all (accepted, but the answer never arrived), or, with
+# $STUB_API_ODD, with that text and success. Any other `api` call lists $STUB_REVIEWS.
 GH_STUB = r"""#!/bin/sh
 [ -n "$STUB_LOG" ] && echo "gh $*" >> "$STUB_LOG"
 jq_arg=; repo=; limit=30; prev=
@@ -61,6 +61,7 @@ case "$1 $2" in
 		n=$(( $(cat "$STUB_POSTS" 2>/dev/null || echo 0) + 1 )); [ -n "$STUB_POSTS" ] && echo "$n" > "$STUB_POSTS"
 		[ -n "$STUB_API_LOST" ] && exit 1
 		if [ -n "$STUB_API_FAIL" ]; then printf '%s\n' "$STUB_API_FAIL"; echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
+		if [ -n "$STUB_API_ODD" ]; then printf '%s\n' "$STUB_API_ODD"; exit 0; fi
 		printf '{"html_url":"https://github.com/acme/shop/pull/7#pullrequestreview-%s","id":%s,"commit_id":"%s"}\n' "$n" "$n" "$STUB_HEAD" ;;
 	*) if [ -n "$jq_arg" ]; then printf '%s\n' "${STUB_REVIEWS:-[]}" | jq -r "$jq_arg"; else printf '%s\n' "${STUB_REVIEWS:-[]}"; fi ;;
 	esac ;;
@@ -680,6 +681,9 @@ def review_gates(s, skill):
         last = judged.strip().splitlines()[-1]
         out = s.run(post, STUB_POSTS=posts, STUB_API_FAIL='{"message":"Validation Failed"}')
         s.expect(name("an HTTP 422 is a failure"), ok(out[0] != 0 and not urls() and not out[1].endswith(last), out), True)
+        unposted()
+        out = s.run(post, STUB_POSTS=posts, STUB_API_ODD='{"message":"Server Error"}')
+        s.expect(name("an answer without a review URL is a failure"), ok(out[0] != 0 and read(w + "/report.md") == judged, out), True)
         unposted()
         out = s.run(post, STUB_POSTS=posts, STUB_API_LOST="1")
         s.expect(name("a lost answer is a failure"), ok(out[0] != 0 and not urls(), out), True)
