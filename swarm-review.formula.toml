@@ -6,7 +6,7 @@ Decides which review angles a branch or pull request needs, sends one review age
 
 Reliability comes from a checklist nobody is allowed to skip, not from a clever guess about what matters. So every angle gets a yes or no on every change, with evidence. A skipped angle is then a visible decision, never an oversight.
 
-The target arrives as the dispatch text: `af sling --agent swarm-review --reset "<pull request or branch>"`. The agent freezes the exact commits, has two separate choosers answer yes or no for every angle, sends one review agent per chosen angle into this worktree, waits for every one of them, and combines their reports without judging them again. It is review-only: nothing is committed, pushed or stashed, no pull request is opened, the checkout never moves and no project file changes. The only external action is the combined review, posted to the pull request once, unless `post_review` is "false".
+The target arrives as the dispatch text: `af sling --agent swarm-review --reset "<pull request or branch>"`. The agent freezes the exact commits, has two separate choosers answer yes or no for every angle, sends one review agent per chosen angle into this worktree, waits for every one of them, and combines their reports without judging them again. It is review-only: nothing is committed, pushed or stashed, no pull request is opened, the checkout never moves and no project file changes. The only external action is the combined review, posted to the pull request once, and only when `post_review` is "true" and `plan` is "false".
 
 ## Variables
 

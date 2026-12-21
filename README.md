@@ -73,7 +73,7 @@ af sling --agent review-ripple --reset --var post_review=false "<pull request or
 | `*.formula.toml` at the top level | One agent each, named after its file | Yes |
 | `skills/` | The review procedures as Claude Code skills, the source the agents are built from | No |
 | `scripts/check.sh` | Checks the plugin contract and keeps the skills consistent | No |
-| `tests/run.py` | Runs each skill's Phase 0 and gates, with good cases and the shortcuts each gate must refuse. It does not run Phase 6's process cleanup | No |
+| `tests/run.py` | Runs each skill's Phase 0 and gates, and its inline in-place and post commands, with good cases and the shortcuts each gate must refuse. It does not run Phase 6's process cleanup | No |
 
 Rules for an agent formula here:
 
@@ -95,7 +95,7 @@ Both run in CI on Linux and macOS. The tests need Python 3.9 or later, `git` 2.3
 1. Write its question and what counts as proof. If that proof is the same kind an existing angle uses, extend that angle instead.
 2. Copy an existing `skills/review-*` skill and change only the angle: the description, question, proof, "not your job", expectations, list, three starting points, how to prove, and traps. Phase 0 and the gates must stay identical, and `scripts/check.sh` fails if they differ.
 3. Add the angle to the table and to Gate 1 in `skills/swarm-review/SKILL.md`. `scripts/check.sh` fails if either misses it, and `tests/run.py` finds the new skill by its directory.
-4. Write its agent: copy an existing top-level `review-*.formula.toml` to `<angle>.formula.toml`, carry over the same changes, and set `formula` to the new name. Add the angle to the table and to the `for A in` list in `swarm-review.formula.toml`. `scripts/check.sh` checks that every skill has its formula, that the formula carries each of the skill's shell blocks unchanged, and that `swarm-review.formula.toml`'s table and `for A in` list name every angle; `tests/run.py` never reads a formula.
+4. Write its agent: copy an existing top-level `review-*.formula.toml` to `<angle>.formula.toml`, carry over the same changes, and set `formula` to the new name. Add the angle to the table and to the `for A in` list in `swarm-review.formula.toml`. `scripts/check.sh` checks that every skill has its formula, that the formula carries each of the skill's shell blocks and its inline in-place, post and lookup commands unchanged, and that `swarm-review.formula.toml`'s table and `for A in` list name every angle; `tests/run.py` never reads a formula.
 5. Keep the ground rules near the top of the skill. Only the beginning of a skill survives context compaction, which is why each one starts with an instruction to read the file again afterwards.
 
 ## License

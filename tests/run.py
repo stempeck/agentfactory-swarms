@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Runs each skill's Phase 0 and gates, the first shell block under each heading, in every shell that is present.
-Later blocks under a heading, such as Phase 6's process cleanup, are not run.
+"""Runs each skill's Phase 0 and gates, the first shell block under each heading, in every shell that is present,
+and the in-place and post commands written inline in its prose. Later blocks under a heading, such as Phase 6's
+process cleanup, are not run.
 
 The gates are the part of each skill that may not depend on the reviewer's honesty, so
 each one is driven with a good case that must pass and with the shortcuts it exists to
