@@ -56,7 +56,7 @@ Write the target, exactly as given and nothing else, to `todos/review-compat.tar
 
 ```bash
 T=$(cat todos/review-compat.target); rm -f todos/review-compat.target
-case "$T" in ''|*[[:space:]]*|*[\'\"\`\$\\]*|*/issues/*) echo "the target must be one pull request or branch name, with no space, quote, \$, backslash or issue URL: stop"; exit 1;; esac
+case "$T" in ''|*[[:space:]]*|*[\'\"\`\$\\]*|*/issues/*|-*) echo "the target must be one pull request or branch name, with no space, quote, \$, backslash, leading - or issue URL: stop"; exit 1;; esac
 W="$(pwd)/todos/review-compat"
 if [ -e "$W" ]; then rm -rf todos/review-compat/scratch; A="$W.$(date +%s).$$"; mv "$W" "$A" || { echo "cannot move the previous run aside: stop"; exit 1; }; fi
 mkdir -p "$W/proof" "$W/scratch" && echo '*' > "$W/.gitignore"

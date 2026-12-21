@@ -367,6 +367,15 @@ def freezing(s):
         if review:
             s.expect(name("a restart removes the earlier run's copies"), ok(not os.path.exists(aside + "/scratch"), aside), True)
             s.expect(name("a branch has no request yet"), s.run(gate), False, says="GATE 0 FAIL")
+        # Every refused form stops with exit 1, before anything is moved aside (T06, T14).
+        s.freeze(skill, "feat")
+        kept = lambda: sorted(f for f in os.listdir(os.path.dirname(w)) if f != skill + ".target")
+        before = kept()
+        for target in ("a b", "a\tb", "x'y", 'x"y', "x`y", "$(id)", "a\\b", "https://github.com/acme/shop/issues/3", "", "-h", "--upload-pack=x"):
+            out = s.freeze(skill, target)
+            s.expect(name("refuses the target %r" % target), out, False, says=("the target must be one", ": stop"))
+            s.expect(name("refuses the target %r with exit 1" % target), ok(out[0] == 1, out[0]), True)
+        s.expect(name("a refused target moves nothing aside"), ok(kept() == before and os.path.exists(w + "/target.env"), [before, kept()]), True)
 
     work, pr_head, up_main, up = s.fork_layout()
     for skill in ["swarm-review"] + review_skills():

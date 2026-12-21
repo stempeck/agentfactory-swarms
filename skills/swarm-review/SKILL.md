@@ -51,7 +51,7 @@ Write the target, exactly as given and nothing else, to `todos/swarm-review.targ
 
 ```bash
 T=$(cat todos/swarm-review.target); rm -f todos/swarm-review.target
-case "$T" in ''|*[[:space:]]*|*[\'\"\`\$\\]*|*/issues/*) echo "the target must be one pull request or branch name, with no space, quote, \$, backslash or issue URL: stop"; exit 1;; esac
+case "$T" in ''|*[[:space:]]*|*[\'\"\`\$\\]*|*/issues/*|-*) echo "the target must be one pull request or branch name, with no space, quote, \$, backslash, leading - or issue URL: stop"; exit 1;; esac
 W="$(pwd)/todos/swarm-review"
 if [ -e "$W" ]; then mv "$W" "$W.$(date +%s).$$" || { echo "cannot move the previous run aside: stop"; exit 1; }; fi
 mkdir -p "$W/reports" && echo '*' > "$W/.gitignore"

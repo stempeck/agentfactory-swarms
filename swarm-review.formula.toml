@@ -44,7 +44,7 @@ A gate that fails sends you back to its phase. Never continue past a failed one.
 
 | Situation | Action |
 |-----------|--------|
-| Phase 0 refuses the target (empty, a space, a quote, `$`, a backslash or an issue URL) | Mail {{orchestrator}} that line verbatim and stop. Never guess at the target |
+| Phase 0 refuses the target (empty, a space, a quote, `$`, a backslash, a leading `-` or an issue URL) | Mail {{orchestrator}} that line verbatim and stop. Never guess at the target |
 | Phase 0 prints a line ending in `stop` | Mail {{orchestrator}} that line verbatim and stop. Never guess at the commits |
 | The second chooser crashes, or is lost when the session cycles (its launch line still says IN-FLIGHT in a fresh session) | Re-spawn it once, also with no model override. If that fails too, answer the table again yourself from the last row to the first, and say so in the report |
 | A chosen reviewer is not installed | `MISSING`. The report gives the command that runs it once installed |
@@ -144,7 +144,7 @@ Write the target, `{{target}}`, exactly as given and nothing else, to `todos/swa
 
 ```bash
 T=$(cat todos/swarm-review.target); rm -f todos/swarm-review.target
-case "$T" in ''|*[[:space:]]*|*[\'\"\`\$\\]*|*/issues/*) echo "the target must be one pull request or branch name, with no space, quote, \$, backslash or issue URL: stop"; exit 1;; esac
+case "$T" in ''|*[[:space:]]*|*[\'\"\`\$\\]*|*/issues/*|-*) echo "the target must be one pull request or branch name, with no space, quote, \$, backslash, leading - or issue URL: stop"; exit 1;; esac
 W="$(pwd)/todos/swarm-review"
 if [ -e "$W" ]; then mv "$W" "$W.$(date +%s).$$" || { echo "cannot move the previous run aside: stop"; exit 1; }; fi
 mkdir -p "$W/reports" && echo '*' > "$W/.gitignore"
