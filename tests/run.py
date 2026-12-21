@@ -828,6 +828,9 @@ def harness(shell):
         write(os.path.join(sentinel, tool), '#!/bin/sh\necho "%s $*" >> "%s"\nexit 1\n' % (tool, sentinel_log))
         os.chmod(os.path.join(sentinel, tool), 0o755)
     ran = lambda: read(sentinel_log) if os.path.exists(sentinel_log) else ""
+    made, init = [], Suite.__init__
+    tracked = Patched(attrs=[(Suite, "__init__", lambda self, *a: init(self, *a) or made.append(self.base))])
+    tracked.__enter__()
     try:
         secrets = {"GH_TOKEN": "t", "GITHUB_TOKEN": "t", "GH_ENTERPRISE_TOKEN": "t", "GITHUB_ENTERPRISE_TOKEN": "t",
                    "GH_HOST": "example.com", "AF_ROLE": "x", "BASH_ENV": os.path.join(scratch, "rc"), "ENV": os.path.join(scratch, "rc"),
@@ -851,6 +854,7 @@ def harness(shell):
             try:
                 s = job(shell, "freeze")
                 refused = [f for f in s.failures if "not the stubs" in f]
+                shutil.rmtree(s.base, ignore_errors=True)
             except Exception as e:
                 refused = []
             r.expect("stubs that cannot run stop the suite (simulated noexec)", ok(refused, "no refusal"), True)
@@ -890,6 +894,7 @@ def harness(shell):
             try:
                 s = job(shell, "freeze")
                 r.expect("a fixture that breaks is a failed check, not a traceback", ok(any("fixture broke" in f for f in s.failures), s.failures), True)
+                shutil.rmtree(s.base, ignore_errors=True)
             except Exception as e:
                 r.expect("a fixture that breaks is a failed check, not a traceback", (1, repr(e)), True)
 
@@ -899,7 +904,10 @@ def harness(shell):
             os.makedirs(os.path.join(fake, d))
         write(os.path.join(fake, "review-c.md"), "")
         r.expect("the angles come from the skill directories", ok(derive and derive(fake) == ["a", "b"] and ANGLES == derive(SKILLS), "no derivation"), True)
+        left = [b for b in made if os.path.exists(b)]
+        r.expect("passing self-tests leave no temp dir behind", ok(r.failures or not left, left), True)
     finally:
+        tracked.__exit__()
         shutil.rmtree(scratch, ignore_errors=True)
     return r
 
