@@ -873,6 +873,9 @@ def check_script(s):
         shutil.rmtree(tree, ignore_errors=True)
         for sub in ("skills", "scripts"):
             shutil.copytree(os.path.join(TOP, sub), os.path.join(tree, sub))
+        for f in os.listdir(TOP):
+            if f.endswith(".formula.toml"):
+                shutil.copy(os.path.join(TOP, f), tree)
         if repo:
             s.git("init", "-q", cwd=tree)
             s.git("add", "-A", cwd=tree)
@@ -927,6 +930,13 @@ def check_script(s):
     case("refuses Phase 6 differing in one review skill", lambda: edit("skills/review-intent/SKILL.md", 'echo "target unchanged"', 'echo "unchanged"'), False, "review-intent: its ")
     case("refuses swarm-review's shared Phase 0 lines differing", lambda: edit("skills/swarm-review/SKILL.md", "*) PR=$T;; esac", '*) PR="$T";; esac'), False, "swarm-review: its shared Phase 0 lines differ")
     case("refuses the review skills' shared lines changing without swarm-review", lambda: [edit("skills/%s/SKILL.md" % d, "*) PR=$T;; esac", '*) PR="$T";; esac') for d in reviews()], False, "swarm-review: its shared Phase 0 lines differ")
+    case("refuses a formula missing one of its skill's blocks", lambda: edit("review-intent.formula.toml", 'echo "target unchanged"', 'echo "unchanged"'), False, "review-intent.formula.toml: a shell block of skills/review-intent/SKILL.md is not in it")
+    case("refuses a gate weakened in one formula copy only", lambda: edit("review-tests.formula.toml", "! grep -q '| OPEN |' \"$W/list.md\" && ", ""), False, "review-tests.formula.toml: a shell block in step gate-3-")
+    case("refuses swarm-review's formula missing a skill block", lambda: edit("swarm-review.formula.toml", 'echo "no verdict from $A"', 'echo "no verdict"'), False, "swarm-review.formula.toml: a shell block of skills/swarm-review/SKILL.md is not in it")
+    case("refuses an angle dropped from the swarm formula's Gate 1 list", lambda: edit("swarm-review.formula.toml", " performance fixes; do", " performance; do"), False, "review-fixes is not in swarm-review.formula.toml's Gate 1 list")
+    case("refuses an angle dropped from the swarm formula's Phase 1 table", lambda: edit("swarm-review.formula.toml", "| review-fixes | Has earlier review comments |\n", ""), False, "review-fixes is not in swarm-review.formula.toml's Phase 1 table")
+    case("refuses a skill without its formula", lambda: (os.remove(os.path.join(tree, "review-merge.formula.toml")), s.git("add", "-A", cwd=tree)), False, "skills/review-merge has no review-merge.formula.toml")
+    case("refuses a formula without its skill", lambda: put("review-docs.formula.toml", formula("review-docs")), False, "review-docs.formula.toml has no skills/review-docs/SKILL.md")
     case("refuses swarm-review without its shared Phase 0 lines", lambda: edit("skills/swarm-review/SKILL.md", re.compile(r"^.*# shared with swarm-review: (begin|end)\n", re.M), "", need=False), False, "swarm-review: its shared Phase 0 lines differ")
 
 

@@ -35,6 +35,7 @@ while IFS= read -r f; do
 	if grep -Eq '^skills[[:space:]]*=[[:space:]]*\[[[:space:]]*"' "$f"; then
 		problem "$f declares skills; formula plugins cannot install them"
 	fi
+	[ -f "skills/$name/SKILL.md" ] || problem "$f has no skills/$name/SKILL.md"
 	;;
 	esac
 done <<EOF
@@ -66,21 +67,62 @@ for d in $(find skills -mindepth 1 -maxdepth 1 -type d -name 'review-*' | sort);
 	fi
 done
 
+# Every angle ships twice, as a skill and as a top-level formula of the same
+# name, and the formula carries each of the skill's shell blocks unchanged. A
+# review formula's only blocks of its own are in branch-setup and run-tests;
+# every other block must be one of its skill's, so a gate weakened in only one
+# of a formula's two copies is caught. swarm-review's formula has steps of its
+# own, so only its skill's blocks are required there, with "<target>" written
+# as "{{target}}". The formulas are compared as text.
+shell_blocks() {
+	awk -v skill="skills/$1/SKILL.md" -v formula="$1.formula.toml" -v both="$2" '
+	FNR == 1 { file++ }
+	file == 2 && /^\[\[steps\]\]/ { step = "" }
+	file == 2 && /^id = "/ { step = $0; sub(/^id = "/, "", step); sub(/".*/, "", step) }
+	/^ *```bash$/ { on = 1; b = ""; next }
+	on && /^ *```$/ {
+		on = 0
+		if (file == 1) { if (both == "no") gsub(/"<target>"/, "\"{{target}}\"", b); in_skill[b] = 1 }
+		else { in_formula[b] = 1; k++; block[k] = b; where[k] = step }
+		next
+	}
+	on { b = b $0 "\n" }
+	END {
+		for (x in in_skill) if (!(x in in_formula)) print formula ": a shell block of " skill " is not in it: " substr(x, 1, index(x, "\n") - 1)
+		if (both == "yes") for (i = 1; i <= k; i++) if (where[i] != "branch-setup" && where[i] != "run-tests" && !(block[i] in in_skill)) print formula ": a shell block in step " where[i] " is not in " skill ": " substr(block[i], 1, index(block[i], "\n") - 1)
+	}' "skills/$1/SKILL.md" "$1.formula.toml"
+}
+for d in $(find skills -mindepth 1 -maxdepth 1 -type d | sort); do
+	n=$(basename "$d")
+	[ -f "$d/SKILL.md" ] || continue
+	if ! printf '%s\n' "$formulas" | grep -Fqx "$n.formula.toml"; then
+		problem "skills/$n has no $n.formula.toml"
+		continue
+	fi
+	case "$n" in swarm-review) both=no ;; *) both=yes ;; esac
+	out=$(shell_blocks "$n" "$both")
+	if [ -n "$out" ]; then printf '%s\n' "$out" | sed 's/^/FAIL: /'; fail=1; fi
+done
+
 # swarm-review weighs every angle, so its Gate 1 list and its Phase 1 table
-# must name exactly the review skills there are.
+# must name exactly the review skills there are, in its skill and its formula.
 swarm=skills/swarm-review/SKILL.md
 angles=$(find skills -mindepth 1 -maxdepth 1 -type d -name 'review-*' | sed 's@^skills/@@' | sort)
-listed=$(sed -nE 's/^for A in ([a-z ]+); do$/\1/p' "$swarm" | head -n 1 | tr ' ' '\n' | sed '/^$/d; s/^/review-/' | sort)
-table=$(sed -nE 's/^\| (review-[a-z]+) \|.*/\1/p' "$swarm" | sort -u)
-for a in $(printf '%s\n' "$angles"); do
-	printf '%s\n' "$listed" | grep -qx "$a" || problem "$a is not in swarm-review's Gate 1 list"
-	printf '%s\n' "$table" | grep -qx "$a" || problem "$a is not in swarm-review's Phase 1 table"
-done
-for a in $(printf '%s\n' "$listed"); do
-	printf '%s\n' "$angles" | grep -qx "$a" || problem "swarm-review's Gate 1 list names $a, which has no skill"
-done
-for a in $(printf '%s\n' "$table"); do
-	printf '%s\n' "$angles" | grep -qx "$a" || problem "swarm-review's Phase 1 table names $a, which has no skill"
+for roster in "$swarm" swarm-review.formula.toml; do
+	[ -f "$roster" ] || continue
+	case "$roster" in skills/*) who="swarm-review's" ;; *) who="$roster's" ;; esac
+	listed=$(sed -nE 's/^for A in ([a-z ]+); do$/\1/p' "$roster" | head -n 1 | tr ' ' '\n' | sed '/^$/d; s/^/review-/' | sort)
+	table=$(sed -nE 's/^\| (review-[a-z]+) \|.*/\1/p' "$roster" | sort -u)
+	for a in $(printf '%s\n' "$angles"); do
+		printf '%s\n' "$listed" | grep -qx "$a" || problem "$a is not in $who Gate 1 list"
+		printf '%s\n' "$table" | grep -qx "$a" || problem "$a is not in $who Phase 1 table"
+	done
+	for a in $(printf '%s\n' "$listed"); do
+		printf '%s\n' "$angles" | grep -qx "$a" || problem "$who Gate 1 list names $a, which has no skill"
+	done
+	for a in $(printf '%s\n' "$table"); do
+		printf '%s\n' "$angles" | grep -qx "$a" || problem "$who Phase 1 table names $a, which has no skill"
+	done
 done
 
 # swarm-review repeats the review skills' target parser and branch resolver.
