@@ -837,6 +837,24 @@ def swarm_review_gates(s):
         write(w + "/sent.md", "| review-intent | DONE | |\n| review-tests | DONE | |\n| review-merge | %s | |\n" % status)
         label = "approving with an angle missing" if status == "MISSING" else "approving with an angle " + status
         s.expect(name("gate 4 " + label), gate(4), False, says=incomplete)
+    # review-fixes' early stop is a report the swarm takes, and a verdictless one is still refused (T04).
+    early = ("# review-fixes: feat\nVerdict: Approve\nNo earlier findings to check: pulls/7/reviews 0, pulls/7/comments 0, issues/7/comments 0.\n"
+             "Reviewed commit: %s\n\n| # | Severity | Finding | Where | Proof |\n|---|---|---|---|---|\n| None | | | | |\n" % s.env_value(skill, "HEAD_SHA"))
+    plans = [read(w + "/plan-%s.md" % c) for c in "ab"]
+    for c in "ab":
+        write(w + "/plan-%s.md" % c, plan({"intent", "fixes"}))
+    write(w + "/sent.md", "| review-intent | DONE | |\n| review-fixes | DONE | |\n")
+    child("intent", "Approve")
+    write(w + "/reports/review-fixes.md", early)
+    out = gate(3)
+    s.expect(name("gate 3 takes review-fixes' early stop"), out, True)
+    s.expect(name("gate 3 finds the reviewed commit in review-fixes' early stop"), ok("say so in the report: review-fixes" not in out[1], out[1]), True)
+    write(w + "/report.md", "Verdict: Approve\nreview-intent review-fixes\n")
+    s.expect(name("gate 4 approves over review-fixes' early stop"), gate(4), True)
+    write(w + "/reports/review-fixes.md", early.replace("Verdict: Approve\n", ""))
+    s.expect(name("gate 3 refuses an early stop without a verdict"), gate(3), False, says="no verdict from review-fixes")
+    for c, text in zip("ab", plans):
+        write(w + "/plan-%s.md" % c, text)
 
     s.freeze(skill, "main")
     s.expect(name("gate 0 with no change"), gate(0), False, says="GATE 0 FAIL")

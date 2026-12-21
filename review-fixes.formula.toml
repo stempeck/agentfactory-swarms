@@ -224,12 +224,11 @@ description = '''
 
 Use only `request.md` and the code at the base commit. Do not open the change yet: missing work is invisible in it, and you only notice what you expected.
 
-Collect every earlier finding, open or resolved, with `gh api "repos/$REPO/pulls/$PR/reviews" --paginate` and `gh api "repos/$REPO/pulls/$PR/comments" --paginate` (after `. todos/review-fixes/target.env`). If there are none, report that and stop. For each, write what would be observably different if it were truly fixed.
+Collect every earlier finding, open or resolved, with `gh api "repos/$REPO/pulls/$PR/reviews" --paginate`, `gh api "repos/$REPO/pulls/$PR/comments" --paginate` and `gh api "repos/$REPO/issues/$PR/comments" --paginate` (after `. todos/review-fixes/target.env`). If any of these reads fails, do not conclude there are none: mail the dispatching agent and stop. If there are none, report that and stop. For each, write what would be observably different if it were truly fixed.
 
 Write it to `expect.md`, one `- ` line each.
 
-**Stopping when there are no earlier findings:** write `todos/review-fixes/report.md` saying
-that this target has no earlier findings and where you looked. Give it as your reply and mail
+**Stopping when there are no earlier findings:** write `todos/review-fixes/report.md` with these lines, in order: `# review-fixes: <target>`; `Verdict: Approve`; one line naming each source you read with its count (`pulls/$PR/reviews N, pulls/$PR/comments N, issues/$PR/comments N`, or `no pull request` for a branch, which has no earlier review comments); `Reviewed commit: <HEAD_SHA>`; and the report's one table, `| # | Severity | Finding | Where | Proof |`, with the single row `| None | | | | |` and no other line that starts with `|`. With nothing to check, `Approve` answers "are the earlier problems really gone?", and swarm-review takes this report like any other. Give it as your reply and mail
 it to {{orchestrator}}:
 `af mail send {{orchestrator}} -s "REVIEW review-fixes: no earlier findings" -m "$(cat todos/review-fixes/report.md)"`.
 Publish nothing. Remove the copies (`rm -rf todos/review-fixes/scratch`). Then close this step

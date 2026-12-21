@@ -107,7 +107,7 @@ If `request.md` is empty, save there the issue or document named in the title, b
 
 Use only `request.md` and the code at the base commit. Do not open the change yet: missing work is invisible in it, and you only notice what you expected.
 
-Collect every earlier finding, open or resolved, with `gh api "repos/$REPO/pulls/$PR/reviews" --paginate` and `gh api "repos/$REPO/pulls/$PR/comments" --paginate`, or from the file you were given. If there are none, report that and stop. For each, write what would be observably different if it were truly fixed.
+Collect every earlier finding, open or resolved, with `gh api "repos/$REPO/pulls/$PR/reviews" --paginate`, `gh api "repos/$REPO/pulls/$PR/comments" --paginate` and `gh api "repos/$REPO/issues/$PR/comments" --paginate`, or from the file you were given. If any of these reads fails, do not conclude there are none: stop and say so. If there are none, write `todos/review-fixes/report.md` with these lines, in order: `# review-fixes: <target>`; `Verdict: Approve`; one line naming each source you read with its count (`pulls/$PR/reviews N, pulls/$PR/comments N, issues/$PR/comments N`, or `no pull request` for a branch, which has no earlier review comments); `Reviewed commit: <HEAD_SHA>`; and the report's one table, `| # | Severity | Finding | Where | Proof |`, with the single row `| None | | | | |` and no other line that starts with `|`. With nothing to check, `Approve` answers "are the earlier problems really gone?", and swarm-review takes this report like any other. Give it as your reply and stop. For each, write what would be observably different if it were truly fixed.
 
 Write it to `expect.md`, one `- ` line each.
 
