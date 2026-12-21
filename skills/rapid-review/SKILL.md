@@ -47,8 +47,11 @@ A gate that fails sends you back to its phase. Never continue past a failed one.
 
 ### Phase 0: Freeze the target
 
+Write the target, exactly as given and nothing else, to `todos/rapid-review.target` with the Write tool, never through the shell: it is untrusted text. Then run this block.
+
 ```bash
-T='<target>'
+T=$(cat todos/rapid-review.target); rm -f todos/rapid-review.target
+case "$T" in ''|*[[:space:]]*|*[\'\"\`\$\\]*|*/issues/*) echo "the target must be one pull request or branch name, with no space, quote, \$, backslash or issue URL: stop"; exit 1;; esac
 W="$(pwd)/todos/rapid-review"
 if [ -e "$W" ]; then mv "$W" "$W.$(date +%s).$$" || { echo "cannot move the previous run aside: stop"; exit 1; }; fi
 mkdir -p "$W/reports" && echo '*' > "$W/.gitignore"
@@ -142,7 +145,7 @@ fi
 
 ### Phase 2: Send the reviewers
 
-With `plan`, or when `af` is not available, send nothing. Write `report.md` with the angles to send, the reason for each, the command that runs it and the angles skipped, pass Gate 2, give it as your reply, and stop there. The command is `af sling --agent review-intent --reset "<target>"` for an installed agent, and `/review-intent <target>` otherwise.
+With `plan`, or when `af` is not available, send nothing. Write `report.md` with the angles to send, the reason for each, the command that runs it and the angles skipped, pass Gate 2, give it as your reply, and stop there. The command is `af sling --agent review-intent --reset --var post_review=false "<target>"` for an installed agent, and `/review-intent <target>` otherwise.
 
 For each chosen angle, add a row to `sent.md`, `| review-intent | STATUS | note |`:
 
@@ -152,10 +155,10 @@ For each chosen angle, add a row to `sent.md`, `| review-intent | STATUS | note 
 - **Otherwise:** send it and record `SENT`, or `FAILED` with the error text.
 
 ```bash
-af sling --agent review-intent --reset "<target>"
+af sling --agent review-intent --reset --var post_review=false "<target>"
 ```
 
-Send in the order of the table.
+Send in the order of the table. `post_review=false` keeps each reviewer from posting: it mails its report to you, and Phase 5 posts one combined review only if `post` was given.
 
 ### GATE 2: Every chosen angle has a status
 
@@ -220,7 +223,7 @@ Reviewed commit: <HEAD_SHA>
 <Each one, why, and the command that runs it.>
 ```
 
-Give the report as your reply. If another agent sent you, mail it the whole text too. Only if `post` was given and the pull request is open, publish it as one review with `gh api repos/<REPO>/pulls/<PR>/reviews --input <file>`, event `COMMENT`, with each finding on the line that causes it, or in the body when that line is not in the change.
+Write it to `report.md`. Hand it over in Phase 5, after Gate 4 passes: a published verdict cannot be taken back.
 
 ### GATE 4: The verdict follows the rule
 
@@ -252,3 +255,7 @@ done
 grep -q "^Verdict: $WANT\$" "$W/report.md" || { echo "the rule gives: $WANT"; BAD=1; }
 [ "$BAD" = 0 ] && echo "GATE 4 PASS" || { echo "GATE 4 FAIL"; false; }
 ```
+
+### Phase 5: Hand it over
+
+Give the report Gate 4 passed as your reply. If another agent sent you, mail it the whole text too. Only if `post` was given and the pull request is open, publish it as one review, event `COMMENT`, with each finding on the line that causes it, or in the body when that line is not in the change. If `report.md` already has a `Review URL:` line, the review is posted: never post a second one. Otherwise write the payload to `todos/rapid-review/review-payload.json` and post it so the same command records it: `. todos/rapid-review/target.env && gh api "repos/$REPO/pulls/$PR/reviews" --input todos/rapid-review/review-payload.json | jq -r 'select(.html_url != null) | "Review URL: \(.html_url) (review id \(.id), commit \(.commit_id))"' >> todos/rapid-review/report.md && tail -1 todos/rapid-review/report.md`. HTTP 422 means a comment's line is not in the change: move that finding to the body, and do not retry blindly.

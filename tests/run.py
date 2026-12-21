@@ -235,7 +235,9 @@ class Suite(Checks):
         return self.run('. todos/%s/target.env; printf %%s "$%s"' % (skill, key), cwd=cwd)[1]
 
     def freeze(self, skill, target, cwd=None, **extra):
-        return self.run(blocks(skill)["Phase 0"].replace("<target>", target), cwd=cwd, **extra)
+        """Phase 0 as the skill says: the target goes to todos/<skill>.target without the shell, then the block runs."""
+        write(os.path.join(cwd or self.root, "todos", skill + ".target"), target)
+        return self.run(blocks(skill)["Phase 0"], cwd=cwd, **extra)
 
     def calls(self):
         """The gh calls since the last look, and forget them."""
@@ -357,13 +359,13 @@ def freezing(s):
             leftover = [f for f in ("judge-1.md", "request.md") if os.path.exists(os.path.join(w, f))]
             s.expect(name("a restart in the same second leaves nothing behind, try %d" % (attempt + 1)), ok(not leftover, leftover), True)
         write(w + "/judge-1.md", "Score: 9/10\n")
-        os.makedirs(w + "/copies/judge-1", exist_ok=True)
+        os.makedirs(w + "/scratch/judge-1", exist_ok=True)
         s.freeze(skill, "feat")
         aside = sorted((p for p in (os.path.join(os.path.dirname(w), d) for d in os.listdir(os.path.dirname(w))) if p.startswith(w + ".")), key=os.path.getmtime)
         aside = aside[-1] if aside else w + ".missing"
         s.expect(name("a restart keeps the earlier run's evidence"), ok(os.path.exists(aside + "/judge-1.md"), aside), True)
         if review:
-            s.expect(name("a restart removes the earlier run's checkouts"), ok(not os.path.exists(aside + "/copies"), aside), True)
+            s.expect(name("a restart removes the earlier run's copies"), ok(not os.path.exists(aside + "/scratch"), aside), True)
             s.expect(name("a branch has no request yet"), s.run(gate), False, says="GATE 0 FAIL")
 
     work, pr_head, up_main, up = s.fork_layout()
@@ -410,10 +412,11 @@ def review_gates(s, skill):
     s.expect(name("gate 0 without a request"), gate(0), False, says="GATE 0 FAIL")
     write(w + "/request.md", "Add the thing.")
     s.expect(name("gate 0"), gate(0), True)
-    for copy, wrong, right in (("head", base, head), ("base", head, base)):
-        s.git("-C", "%s/copies/%s" % (w, copy), "checkout", "-q", wrong)
-        s.expect(name("gate 0 with copies/%s on the wrong commit" % copy), gate(0), False, says="GATE 0 FAIL")
-        s.git("-C", "%s/copies/%s" % (w, copy), "checkout", "-q", right)
+    env = read(w + "/target.env")
+    for key, sha in (("HEAD_SHA", head), ("BASE_SHA", base)):
+        write(w + "/target.env", env.replace("%s=%s" % (key, sha), "%s=%s" % (key, "1234567890abcdef1234567890abcdef12345678")))
+        s.expect(name("gate 0 with %s not in this repository" % key), gate(0), False, says="GATE 0 FAIL")
+    write(w + "/target.env", env)
     listed = read(w + "/files.txt")
     write(w + "/files.txt", "")
     s.expect(name("gate 0 with an empty files.txt"), gate(0), False, says="GATE 0 FAIL")
@@ -454,6 +457,10 @@ def review_gates(s, skill):
     write(w + "/findings.md", "F1 | OPEN | src/a.py:1 | bad | \n")
     s.expect(name("gate 3 with open rows"), gate(3), False, says="GATE 3 FAIL")
     write(w + "/list.md", read(w + "/list.md").replace("OPEN", "OK"))
+    s.expect(name("gate 3 without launches.md"), gate(3), False, says="GATE 3 FAIL")
+    write(w + "/launches.md", "hunter-a launch: RETURNED\nhunter-b launch: IN-FLIGHT (spawned 2026-01-01T00:00:00Z)\n")
+    s.expect(name("gate 3 with a hunter still in flight"), gate(3), False, says="GATE 3 FAIL")
+    write(w + "/launches.md", "hunter-a launch: RETURNED\nhunter-b launch: NOT-LAUNCHED\n")
     s.expect(name("gate 3"), gate(3), True)
     for f in ("hunt-a", "hunt-b", "hunt-self", "findings"):
         p = "%s/%s.md" % (w, f)
@@ -487,9 +494,15 @@ def review_gates(s, skill):
 
     table = "\n\n| # | Severity | Finding | Where | Proof |\n|---|---|---|---|---|\n"
     report = lambda verdict, rows: write(w + "/report.md", "Verdict: " + verdict + table + rows)
-    def judge(n, score):
-        stamp = s.run("grep -E '^(Verdict:|[|])' %s/report.md | cksum" % w)[1]
-        write("%s/judge-%d.md" % (w, n), "Missing: x\nStrongest objection: y\nJudged: %s\nScore: %d/10\n" % (stamp, score))
+    def judge(n, score, launch="RETURNED"):
+        """Round n's blind review, after n - 1 failed rounds were counted and archived."""
+        write(w + "/blind_review_iteration.txt", "%d\n" % (n - 1))
+        write(w + "/blind_review.md", "Missing: x\nStrongest objection: y\nOverall Confidence Score: %d/10\n" % score)
+        write(w + "/launches.md", "hunter-a launch: RETURNED\nhunter-b launch: RETURNED\njudge launch: %s\n" % launch)
+    def gave_up():
+        """Three rounds below 8: the third is counted and archived too."""
+        write(w + "/blind_review_iteration.txt", "3\n")
+        os.rename(w + "/blind_review.md", w + "/blind_review_attempt_3.md")
     good = "| F1 | Should fix | x | y | z |\n| F12 | Consider | x | y | z |\n"
     with_severity = lambda severity: good.replace("Should fix", severity)
     blocked, unknown = "a Blocker cannot be approved", "unknown severity: "
@@ -518,12 +531,14 @@ def review_gates(s, skill):
         ("gate 5 giving up after one round", "Incomplete", good, (1, 7), False, no_judge),
         ("gate 5 with a 10 in round 2", "Approve", good, (2, 10), True, ()),
         ("gate 5 approving after three rounds below 8", "Approve", good, (3, 6), False, no_judge),
-        ("gate 5 Incomplete after three rounds below 8", "Incomplete", good, None, True, ()),
+        ("gate 5 Incomplete after three rounds below 8", "Incomplete", good, "gave up", True, ()),
         ("gate 5 with a made-up verdict", "Looks fine", good, (3, 9), False, one_verdict),
     ]
     for label, verdict, rows, judging, should_pass, says in cases:
         report(verdict, rows)
-        if judging:
+        if judging == "gave up":
+            gave_up()
+        elif judging:
             judge(*judging)
         s.expect(name(label), gate(5), should_pass, says=says)
     first_column = "| Blocker | Wipes data | a.py:1 | Reproduced |\n"
@@ -536,11 +551,15 @@ def review_gates(s, skill):
         judge(3, 9)
         s.expect(name("gate 5 approving with " + label), gate(5), True)
     write(w + "/findings.md", settled)
-    report("Request changes", good)
-    judge(3, 9)
-    s.expect(name("gate 5 before a rewrite"), gate(5), True)
     report("Approve", good)
-    s.expect(name("gate 5 after the judged verdict was rewritten"), gate(5), False, says="verdict or table changed since it was judged")
+    judge(1, 9, launch="IN-FLIGHT (spawned 2026-01-01T00:00:00Z)")
+    s.expect(name("gate 5 with the judge still in flight"), gate(5), False, says="the judge's launch is not accounted for")
+    report("Incomplete", good)
+    judge(1, 0, launch="UNAVAILABLE")
+    s.expect(name("gate 5 Incomplete when no judge can be started"), gate(5), True)
+    report("Approve", good)
+    judge(1, 0, launch="UNAVAILABLE")
+    s.expect(name("gate 5 approving when no judge can be started"), gate(5), False, says=no_judge)
     report("Approve", good)
     judge(3, 9)
     s.expect(name("gate 5 final"), gate(5), True)
@@ -548,13 +567,12 @@ def review_gates(s, skill):
         f.write("\nwording fixed\n")
     s.expect(name("gate 5 after a wording fix"), gate(5), True)
 
+    write(w + "/delivered.txt", "reply only\n")
     s.expect(name("gate 6 with copies left"), gate(6), False, says="GATE 6 FAIL")
-    shutil.rmtree(w + "/copies")
-    report("Approve", "| None | | | | |\n")
-    s.expect(name("gate 6 after the report changed past gate 5"), gate(6), False, says="GATE 6 FAIL")
-    report("Approve", good)
-    with open(w + "/report.md", "a") as f:
-        f.write("\nwording fixed\n")
+    shutil.rmtree(w + "/scratch")
+    os.remove(w + "/delivered.txt")
+    s.expect(name("gate 6 without a delivery record"), gate(6), False, says="GATE 6 FAIL")
+    write(w + "/delivered.txt", "reply only\n")
     s.expect(name("gate 6"), gate(6), True)
     s.git("checkout", "-q", "--detach", "origin/feat")
     s.expect(name("gate 6 after the checkout moved"), gate(6), False, says="GATE 6 FAIL")
@@ -569,6 +587,12 @@ def rapid_review_gates(s):
     w = os.path.join(s.root, "todos", skill)
     gate = lambda i: s.run(b["GATE %d" % i])
     name = lambda text: "rapid-review " + text
+    text = read(os.path.join(SKILLS, skill, "SKILL.md"))
+    publish, gate4 = text.find("publish it as one review"), text.find("### GATE 4")
+    s.expect(name("publishes only after gate 4"), ok(-1 < gate4 < publish, "publish at %d, GATE 4 at %d" % (publish, gate4)), True)
+    slings = re.findall(r"af sling [^`\n]*", text)
+    unmuted = [c for c in slings if "--var post_review=false" not in c]
+    s.expect(name("every reviewer it sends is told not to post"), ok(len(slings) >= 2 and not unmuted, unmuted or slings), True)
     s.freeze(skill, "feat")
     s.expect(name("gate 0"), gate(0), True)
     plan = lambda send, drop=None, skip=SKIP_REASON: "".join(
