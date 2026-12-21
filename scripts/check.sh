@@ -73,7 +73,12 @@ done
 # every other block must be one of its skill's, so a gate weakened in only one
 # of a formula's two copies is caught. swarm-review's formula has steps of its
 # own, so only its skill's blocks are required there, with "<target>" written
-# as "{{target}}". The formulas are compared as text.
+# as "{{target}}". The formulas are compared as text. A review skill's in-place,
+# post and lookup commands are inline code in its prose, not blocks, so they are
+# compared too: the formula must carry the same three.
+inline_commands() {
+	grep -oE '`(git -C "\$ROOT" checkout -q --detach <commit>|\. todos/[a-z-]+/target\.env && if grep -q |L=todos/[a-z-]+/proof/reviews\.json; )[^`]*`' "$1" | sort
+}
 shell_blocks() {
 	awk -v skill="skills/$1/SKILL.md" -v formula="$1.formula.toml" -v both="$2" '
 	FNR == 1 { file++ }
@@ -102,6 +107,10 @@ for d in $(find skills -mindepth 1 -maxdepth 1 -type d | sort); do
 	case "$n" in swarm-review) both=no ;; *) both=yes ;; esac
 	out=$(shell_blocks "$n" "$both")
 	if [ -n "$out" ]; then printf '%s\n' "$out" | sed 's/^/FAIL: /'; fail=1; fi
+	[ "$both" = yes ] || continue
+	s=$(inline_commands "$d/SKILL.md")
+	[ "$(printf '%s\n' "$s" | grep -c .)" = 3 ] || problem "$d/SKILL.md: needs its in-place, post and lookup commands"
+	[ "$s" = "$(inline_commands "$n.formula.toml")" ] || problem "$n.formula.toml: its in-place, post or lookup command differs from $d/SKILL.md"
 done
 
 # swarm-review weighs every angle, so its Gate 1 list and its Phase 1 table
