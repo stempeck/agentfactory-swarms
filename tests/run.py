@@ -618,6 +618,37 @@ def review_gates(s, skill):
     s.git("checkout", "-q", "--detach", "origin/feat")
     s.expect(name("gate 6 after the checkout moved"), gate(6), False, says="GATE 6 FAIL")
     s.git("checkout", "-q", "main")
+    text = read(os.path.join(SKILLS, skill, "SKILL.md"))
+
+    # An in-place run restores the branch in the same command, and keeps what it changed (T03).
+    one = re.search(r"`(git -C \"\$ROOT\" checkout -q --detach <commit>[^`]*)`", text)
+    s.expect(name("the in-place command is in the skill"), ok(one, "no in-place command"), True)
+    if one:
+        one, branch_file, saved = one.group(1), os.path.join(s.root, "todos", skill + ".branch"), w + "/proof/in-place.diff"
+        write(branch_file, "main\n")
+        def in_place(command):
+            if os.path.exists(saved):
+                os.remove(saved)
+            out = s.run(". todos/%s/target.env; %s" % (skill, one.replace("<commit>", "origin/feat").replace("<command>", command)))
+            return out, s.run("git branch --show-current")[1], s.run("git status --porcelain --untracked-files=no")[1]
+        for label, command, keeps in (
+                ("an in-place run that rewrites a tracked file", "echo regenerated > src/a.py", "regenerated"),
+                ("an in-place run that stages a change", "echo staged > src/a.py && git add src/a.py", "staged"),
+                ("an in-place run that only reads", "cat src/a.py", None),
+                ("an in-place run whose command fails", "false", None),
+                ("an in-place run that leaves an untracked folder", "mkdir -p build && echo o > build/x", None)):
+            out, where, dirty = in_place(command)
+            s.expect(name(label + " restores the branch"), ok(where == "main" and not dirty, [where, dirty, out[1][-160:]]), True)
+            if keeps:
+                s.expect(name(label + " keeps what it changed"), ok(os.path.exists(saved) and keeps in read(saved), out[1][-160:]), True)
+            s.run("git checkout -q -f main; rm -rf build")
+        write(os.path.join(s.root, "src/a.py"), "mine\n")
+        out, where, dirty = in_place("true")
+        s.expect(name("a refused detach discards nothing"), ok(where == "main" and read(os.path.join(s.root, "src/a.py")) == "mine\n", [where, dirty, out[1][-160:]]), True)
+        s.run("git checkout -q -f main")
+        os.remove(branch_file)
+        if os.path.exists(saved):
+            os.remove(saved)
     status = s.git("status", "--porcelain")
     s.expect(name("leaves the project clean"), ok(not status, status), True)
 
