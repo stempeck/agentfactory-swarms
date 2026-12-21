@@ -202,7 +202,7 @@ done
 
 ### Phase 4: Combine, do not judge again
 
-Keep every finding, with its severity and proof, under its angle and number, such as `review-ripple F1`. Findings with the same cause at the same place become one that lists every angle and number. One angle finding something alone is not a reason to doubt it. Where two reviewers contradict each other, show both.
+Keep every finding, with its severity and proof, under its angle and number, such as `review-ripple F1`. Findings with the same cause at the same place become one that lists every angle and number. One angle finding something alone is not a reason to doubt it. Where two reviewers contradict each other, show both. Nothing under a reviewer's "Seen outside this question" goes into the combined findings or the posted review: put those lines, as `- ` bullets under the reviewer's angle, in the report's `## Not posted` section, which is part of your reply and is never posted. That is how review-security's rule holds here too: a problem that also exists at the base commit is already live, and is never published.
 
 The verdict follows this rule and nothing else:
 
@@ -221,6 +221,8 @@ Reviewed commit: <HEAD_SHA>
 ## Findings, most serious first, each with its angle and number
 ## Angles not run
 <Each one, why, and the command that runs it.>
+## Not posted
+<Each reviewer's "Seen outside this question" lines, as `- ` bullets under its angle. Never posted.>
 ```
 
 Write it to `report.md`. Hand it over in Phase 5, after Gate 4 passes: a published verdict cannot be taken back.
@@ -258,4 +260,4 @@ grep -q "^Verdict: $WANT\$" "$W/report.md" || { echo "the rule gives: $WANT"; BA
 
 ### Phase 5: Hand it over
 
-Give the report Gate 4 passed as your reply. If another agent sent you, mail it the whole text too. Only if `post` was given and the pull request is open, publish it as one review, event `COMMENT`, with each finding on the line that causes it, or in the body when that line is not in the change. If `report.md` already has a `Review URL:` line, the review is posted: never post a second one. Otherwise write the payload to `todos/swarm-review/review-payload.json` and post it so the same command records it: `. todos/swarm-review/target.env && gh api "repos/$REPO/pulls/$PR/reviews" --input todos/swarm-review/review-payload.json | jq -r 'select(.html_url != null) | "Review URL: \(.html_url) (review id \(.id), commit \(.commit_id))"' >> todos/swarm-review/report.md && tail -1 todos/swarm-review/report.md`. HTTP 422 means a comment's line is not in the change: move that finding to the body, and do not retry blindly.
+Give the report Gate 4 passed as your reply. If another agent sent you, mail it the whole text too. Only if `post` was given and the pull request is open, publish it as one review, event `COMMENT`, with each finding on the line that causes it, or in the body when that line is not in the change. Leave the `## Not posted` section out of what you publish. If `report.md` already has a `Review URL:` line, the review is posted: never post a second one. Otherwise write the payload to `todos/swarm-review/review-payload.json` and post it so the same command records it: `. todos/swarm-review/target.env && gh api "repos/$REPO/pulls/$PR/reviews" --input todos/swarm-review/review-payload.json | jq -r 'select(.html_url != null) | "Review URL: \(.html_url) (review id \(.id), commit \(.commit_id))"' >> todos/swarm-review/report.md && tail -1 todos/swarm-review/report.md`. HTTP 422 means a comment's line is not in the change: move that finding to the body, and do not retry blindly.

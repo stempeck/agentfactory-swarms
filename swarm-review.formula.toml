@@ -411,7 +411,7 @@ needs = ["gate-3-everyone-accounted-for"]
 description = '''
 If `plan` was "true", this step was closed with "plan: nothing sent".
 
-Keep every finding, with its severity and proof, under its angle and number, such as `review-ripple F1`. Findings with the same cause at the same place become one that lists every angle and number. One angle finding something alone is not a reason to doubt it. Where two reviewers contradict each other, show both.
+Keep every finding, with its severity and proof, under its angle and number, such as `review-ripple F1`. Findings with the same cause at the same place become one that lists every angle and number. One angle finding something alone is not a reason to doubt it. Where two reviewers contradict each other, show both. Nothing under a reviewer's "Seen outside this question" goes into the combined findings or the posted review: put those lines, as `- ` bullets under the reviewer's angle, in the report's `## Not posted` section, which is mailed to {{orchestrator}} and is never posted. That is how review-security's rule holds here too: a problem that also exists at the base commit is already live, and is never published.
 
 The verdict follows this rule and nothing else:
 
@@ -430,6 +430,8 @@ Reviewed commit: <HEAD_SHA>
 ## Findings, most serious first, each with its angle and number
 ## Angles not run
 <Each one, why, and the command that runs it.>
+## Not posted
+<Each reviewer's "Seen outside this question" lines, as `- ` bullets under its angle. Never posted.>
 ```
 
 The report also says: every line under `## Say in the report` in start.md, every reviewer Gate 3 named as having reviewed a different commit, and, if chooser.md says UNAVAILABLE, that you answered plan-b.md again yourself from the last row to the first. Under `## Angles not run`, a `MISSING` angle's command is `af sling --agent <angle> --reset --var post_review=false "{{target}}"`, run once this plugin's agents are installed.
@@ -498,7 +500,7 @@ grep '^Review URL: ' todos/swarm-review/report.md
 - A fresh session that finds no `Review URL:` line but may already have posted: list the pull request's reviews (`gh api "repos/$REPO/pulls/$PR/reviews" --paginate --jq '.[] | {id, commit_id, html_url, body: .body[0:80]}'`) and look for a review on `$HEAD_SHA` whose body opens with this report's verdict line. If there is one, append its `Review URL: <html_url> (review id <id>, commit <commit_id>)` line to report.md and do not post.
 - The live head differs from `HEAD_SHA`: post on `HEAD_SHA` anyway, the commit the reviewers saw, and open the body with a line saying the pull request has since moved to the live head.
 
-Write `todos/swarm-review/review-payload.json`: `commit_id` = `HEAD_SHA`, `event` = "COMMENT", `body` = the verdict line, the angle table, the angles not run, and every finding whose line is not in the change, each with a permalink `https://github.com/<REPO>/blob/<HEAD_SHA>/<path>#L<line>`; `comments` = one entry per finding whose line is in the change (`path`, `line`, `side` = "RIGHT", and a body that gives its angle and number, severity and proof). A line is in the change only when change.diff shows it on the new side of a hunk. A finding anchored inline appears in the body only as a one-line pointer to its comment, never in full twice. Post it once:
+Write `todos/swarm-review/review-payload.json`: `commit_id` = `HEAD_SHA`, `event` = "COMMENT", `body` = the verdict line, the angle table, the angles not run, and every finding whose line is not in the change, each with a permalink `https://github.com/<REPO>/blob/<HEAD_SHA>/<path>#L<line>`, and never anything under `## Not posted`; `comments` = one entry per finding whose line is in the change (`path`, `line`, `side` = "RIGHT", and a body that gives its angle and number, severity and proof). A line is in the change only when change.diff shows it on the new side of a hunk. A finding anchored inline appears in the body only as a one-line pointer to its comment, never in full twice. Post it once:
 ```bash
 . todos/swarm-review/target.env
 gh api "repos/$REPO/pulls/$PR/reviews" --input todos/swarm-review/review-payload.json \
