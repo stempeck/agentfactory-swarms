@@ -125,12 +125,13 @@ cat .runtime/worktree_owner 2>/dev/null || echo "not the owner"
 
 **2. If it prints `true`, record where you started (run-tests returns here):**
 ```bash
+mkdir -p todos
 git branch --show-current > todos/review-compat.branch
 git status                  # Should be clean
 git stash list | grep "On $(git branch --show-current)"   # Must print nothing — the stash stack is SHARED across every worktree and is never globally empty
 ```
 
-If there is dirty state from previous work, commit it if it is relevant and discard it if not (`git checkout -- <file>`). The usual case is the worktree install truncating your own agent CLAUDE.md: discard it. NEVER run a bare `git stash` or `git stash pop` anywhere in this formula: the stack is shared with every other session, and a pop can hand you another agent's changes.
+The usual dirty state is the worktree install truncating your own agent CLAUDE.md: discard it (`git checkout -- <file>`). Any other line of `git status --porcelain --untracked-files=no` is not yours to discard, and is never committed: change nothing, mail the dispatching agent that output and stop. Untracked files stay as they are. NEVER run a bare `git stash` or `git stash pop` anywhere in this formula: the stack is shared with every other session, and a pop can hand you another agent's changes.
 
 **3. If it does not print `true`, write nothing and change nothing:** the checkout belongs to the agent that sent you. Phase 0 then records `OWNER=no`, and every run goes to copies.
 
@@ -553,9 +554,10 @@ git -C "$(git rev-parse --show-toplevel)" checkout -- <root-relative path>   # p
 ```
 The one expected porcelain line is your own agent `CLAUDE.md`, truncated by the worktree install: discard it the same way. If you do NOT own the worktree, revert nothing: a change may belong to the agent that sent you. Mail {{orchestrator}} the output above verbatim instead.
 
-**3. If you own the worktree, return to your original branch:**
+**3. If Phase 0 recorded `OWNER=yes`, return to your original branch:**
 ```bash
-git checkout -q "$(cat todos/review-compat.branch)"
+. todos/review-compat/target.env
+if [ "$OWNER" = yes ]; then git checkout -q "$(cat todos/review-compat.branch)"; else echo "OWNER=$OWNER: no branch to return to"; fi
 ```
 
 This is the last step. Closing it with `af done` completes the review.
