@@ -108,6 +108,8 @@ title = "Record the starting checkout for a review-only run"
 description = '''
 Prepare your workspace. This formula is REVIEW-ONLY: it reads commits by their sha and never moves this checkout. The reviewers it sends share this worktree and would be stranded if HEAD moved, so use the branch you are on as-is, whatever it is. No step runs `git checkout` or `git switch`, and no step creates or deletes a branch.
 
+**First, check the inputs.** `post_review` is "{{post_review}}" and `plan` is "{{plan}}". If either is anything other than exactly `true` or `false`, the run stops here: change nothing, mail {{orchestrator}} `post_review must be exactly true or false: stop` or `plan must be exactly true or false: stop` with the value you were given, and close no step.
+
 **1. Record where you started (run-tests compares the end with it):**
 ```bash
 S=todos/swarm-review-start
@@ -485,7 +487,7 @@ Hand over the report Gate 4 checked, or, with plan, the report Phase 2 wrote.
 
 Before posting, check the report once more. Every `DONE` reviewer appears, with every finding under its angle and number, and a merged finding lists every angle and number it came from. `## Angles not run` names every skipped, `MISSING`, `FAILED` and `LOST` angle, why, and the command that runs it. Every line under `## Say in the report` in start.md is said. Each body permalink points at the line it describes: `git -C "$ROOT" show "$HEAD_SHA:<path>" | sed -n '<line>p'`. A change to the verdict means Gate 4 again.
 
-**1. Post, only if all of these hold:** `post_review` is not "false" (it is "{{post_review}}"), `plan` is not "true", the target is a pull request (`PR` is set in target.env), and the pull request is open now:
+**1. Post, only if all of these hold:** `post_review` is exactly "true" (it is "{{post_review}}"), `plan` is exactly "false" (it is "{{plan}}"), the target is a pull request (`PR` is set in target.env), and the pull request is open now:
 ```bash
 . todos/swarm-review/target.env
 [ -n "$PR" ] && gh pr view "$PR" --repo "$REPO" --json state,headRefOid --jq '"state=\(.state) live_head=\(.headRefOid)"'

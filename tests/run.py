@@ -27,7 +27,10 @@ PR = "7"
 # `gh` knows one repository, acme/shop, with one open pull request, 7, whose head is $STUB_HEAD
 # and which closes the issue at $STUB_ISSUE_URL. Any other repository is unknown, as on GitHub.
 # `repo view` answers $STUB_CURRENT, `pr list` prints $STUB_OPEN_PRS cut to --limit, and every
-# call is appended to $STUB_LOG.
+# call is appended to $STUB_LOG. `api` with `--input` is a post: it adds one to the count in
+# $STUB_POSTS and answers as GitHub does, or with $STUB_API_FAIL as an HTTP 422, or, with
+# $STUB_API_LOST, with nothing at all (accepted, but the answer never arrived). Any other `api`
+# call lists $STUB_REVIEWS.
 GH_STUB = r"""#!/bin/sh
 [ -n "$STUB_LOG" ] && echo "gh $*" >> "$STUB_LOG"
 jq_arg=; repo=; limit=30; prev=
@@ -51,6 +54,15 @@ case "$1 $2" in
 	*) known; printf 'Issue %s of %s\nThe thing must be added.\n' "$3" "${repo:-$cur}" ;;
 	esac ;;
 "pr list") known; printf '%s\n' "${STUB_OPEN_PRS:-[]}" | jq -c ".[:$limit]" ;;
+"api "*)
+	case " $* " in
+	*" --input "*)
+		n=$(( $(cat "$STUB_POSTS" 2>/dev/null || echo 0) + 1 )); [ -n "$STUB_POSTS" ] && echo "$n" > "$STUB_POSTS"
+		[ -n "$STUB_API_LOST" ] && exit 1
+		if [ -n "$STUB_API_FAIL" ]; then printf '%s\n' "$STUB_API_FAIL"; echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
+		printf '{"html_url":"https://github.com/acme/shop/pull/7#pullrequestreview-%s","id":%s,"commit_id":"%s"}\n' "$n" "$n" "$STUB_HEAD" ;;
+	*) if [ -n "$jq_arg" ]; then printf '%s\n' "${STUB_REVIEWS:-[]}" | jq -r "$jq_arg"; else printf '%s\n' "${STUB_REVIEWS:-[]}"; fi ;;
+	esac ;;
 *) echo "gh stub: unexpected $*" >&2; exit 1 ;;
 esac
 """
@@ -619,6 +631,41 @@ def review_gates(s, skill):
     s.expect(name("gate 6 after the checkout moved"), gate(6), False, says="GATE 6 FAIL")
     s.git("checkout", "-q", "main")
     text = read(os.path.join(SKILLS, skill, "SKILL.md"))
+
+    # The post command keeps its single-post guard and checks what came back (T11).
+    post = re.search(r"`(\. todos/%s/target\.env && [^`]*review-payload\.json[^`]*)`" % skill, text)
+    s.expect(name("the post command is in the skill"), ok(post, "no post command"), True)
+    if post:
+        post, posts = post.group(1), os.path.join(s.base, "posts-" + skill)
+        write(w + "/review-payload.json", '{"commit_id":"%s","event":"COMMENT","body":"Verdict: Approve"}\n' % head)
+        urls = lambda: [l for l in read(w + "/report.md").splitlines() if l.startswith("Review URL: ")]
+        count = lambda: int(read(posts).strip() or 0) if os.path.exists(posts) else 0
+        def unposted():
+            write(w + "/report.md", judged)
+            for f in os.listdir(w + "/proof"):
+                if f.startswith("post-response"):
+                    os.remove(os.path.join(w, "proof", f))
+            if os.path.exists(posts):
+                os.remove(posts)
+        unposted()
+        out = s.run(post, STUB_POSTS=posts)
+        s.expect(name("posts once and records the review"), ok(out[0] == 0 and count() == 1 and len(urls()) == 1 and "pullrequestreview-1 " in urls()[0], [out, count(), urls()]), True)
+        s.expect(name("gate 6 after posting"), gate(6), True)
+        out = s.run(post, STUB_POSTS=posts)
+        s.expect(name("a re-run does not post again"), ok(count() == 1 and len(urls()) == 1, [count(), urls(), out]), True)
+        s.expect(name("a re-run says it already posted"), out, True, says="already posted")
+        unposted()
+        last = judged.strip().splitlines()[-1]
+        out = s.run(post, STUB_POSTS=posts, STUB_API_FAIL='{"message":"Validation Failed"}')
+        s.expect(name("an HTTP 422 is a failure"), ok(out[0] != 0 and not urls() and not out[1].endswith(last), out), True)
+        unposted()
+        out = s.run(post, STUB_POSTS=posts, STUB_API_LOST="1")
+        s.expect(name("a lost answer is a failure"), ok(out[0] != 0 and not urls(), out), True)
+        out = s.run(post, STUB_POSTS=posts)
+        s.expect(name("after a lost answer it does not post again"), ok(count() == 1 and not urls(), [count(), urls(), out]), True)
+        s.expect(name("after a lost answer it says a post was attempted"), out, False, says="a post was already attempted")
+        unposted()
+        os.remove(w + "/review-payload.json")
 
     # An in-place run restores the branch in the same command, and keeps what it changed (T03).
     one = re.search(r"`(git -C \"\$ROOT\" checkout -q --detach <commit>[^`]*)`", text)
