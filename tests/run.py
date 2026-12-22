@@ -964,6 +964,11 @@ def check_script(s):
     case("refuses an angle dropped from the swarm formula's Phase 1 table", lambda: edit("swarm-review.formula.toml", "| review-fixes | Has earlier review comments |\n", ""), False, "review-fixes is not in swarm-review.formula.toml's Phase 1 table")
     case("refuses a skill without its formula", lambda: (os.remove(os.path.join(tree, "review-merge.formula.toml")), s.git("add", "-A", cwd=tree)), False, "skills/review-merge has no review-merge.formula.toml")
     case("refuses a formula without its skill", lambda: put("review-docs.formula.toml", formula("review-docs")), False, "review-docs.formula.toml has no skills/review-docs/SKILL.md")
+    differs = "%s.formula.toml: its in-place, post or lookup command differs from skills/%s/SKILL.md"
+    case("refuses a formula whose in-place command differs from its skill", lambda: edit("review-correctness.formula.toml", ' git -C "$ROOT" status --porcelain >> todos/review-correctness/proof/in-place.diff;', ""), False, differs % ("review-correctness", "review-correctness"), fails=1)
+    case("refuses a formula whose post command lost its single-post guard", lambda: edit("review-ripple.formula.toml", 'elif [ -e todos/review-ripple/proof/post-response.json ]; then echo "a post was already attempted: look for it before posting again"; false; ', ""), False, differs % ("review-ripple", "review-ripple"), fails=1)
+    case("refuses a formula whose lookup command differs from its skill", lambda: edit("review-security.formula.toml", " and .body == $p[0].body", ""), False, differs % ("review-security", "review-security"), fails=1)
+    case("refuses a review skill and its formula that both lost the lookup command", lambda: [edit(f, re.compile(r"`L=todos/review-fixes/proof/reviews\.json; [^`]*`"), "the lookup", need=False) for f in ("skills/review-fixes/SKILL.md", "review-fixes.formula.toml")], False, "skills/review-fixes/SKILL.md: needs its in-place, post and lookup commands", fails=1)
     case("refuses swarm-review without its shared Phase 0 lines", lambda: edit("skills/swarm-review/SKILL.md", re.compile(r"^.*# shared with swarm-review: (begin|end)\n", re.M), "", need=False), False, "swarm-review: its shared Phase 0 lines differ")
 
 
