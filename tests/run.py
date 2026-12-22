@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Runs every shell block the review skills contain, in every shell that is present.
+"""Runs each skill's Phase 0 and gates, the first shell block under each heading, in every shell that is present,
+and the in-place and post commands written inline in its prose. Later blocks under a heading, such as Phase 6's
+process cleanup, are not run.
 
 The gates are the part of each skill that may not depend on the reviewer's honesty, so
 each one is driven with a good case that must pass and with the shortcuts it exists to
@@ -27,7 +29,10 @@ PR = "7"
 # `gh` knows one repository, acme/shop, with one open pull request, 7, whose head is $STUB_HEAD
 # and which closes the issue at $STUB_ISSUE_URL. Any other repository is unknown, as on GitHub.
 # `repo view` answers $STUB_CURRENT, `pr list` prints $STUB_OPEN_PRS cut to --limit, and every
-# call is appended to $STUB_LOG.
+# call is appended to $STUB_LOG. `api` with `--input` is a post: it adds one to the count in
+# $STUB_POSTS and answers as GitHub does, or with $STUB_API_FAIL as an HTTP 422, or, with
+# $STUB_API_LOST, with nothing at all (accepted, but the answer never arrived), or, with
+# $STUB_API_ODD, with that text and success. Any other `api` call lists $STUB_REVIEWS.
 GH_STUB = r"""#!/bin/sh
 [ -n "$STUB_LOG" ] && echo "gh $*" >> "$STUB_LOG"
 jq_arg=; repo=; limit=30; prev=
@@ -51,6 +56,16 @@ case "$1 $2" in
 	*) known; printf 'Issue %s of %s\nThe thing must be added.\n' "$3" "${repo:-$cur}" ;;
 	esac ;;
 "pr list") known; printf '%s\n' "${STUB_OPEN_PRS:-[]}" | jq -c ".[:$limit]" ;;
+"api "*)
+	case " $* " in
+	*" --input "*)
+		n=$(( $(cat "$STUB_POSTS" 2>/dev/null || echo 0) + 1 )); [ -n "$STUB_POSTS" ] && echo "$n" > "$STUB_POSTS"
+		[ -n "$STUB_API_LOST" ] && exit 1
+		if [ -n "$STUB_API_FAIL" ]; then printf '%s\n' "$STUB_API_FAIL"; echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
+		if [ -n "$STUB_API_ODD" ]; then printf '%s\n' "$STUB_API_ODD"; exit 0; fi
+		printf '{"html_url":"https://github.com/acme/shop/pull/7#pullrequestreview-%s","id":%s,"commit_id":"%s"}\n' "$n" "$n" "$STUB_HEAD" ;;
+	*) if [ -n "$jq_arg" ]; then printf '%s\n' "${STUB_REVIEWS:-[]}" | jq -r "$jq_arg"; else printf '%s\n' "${STUB_REVIEWS:-[]}"; fi ;;
+	esac ;;
 *) echo "gh stub: unexpected $*" >&2; exit 1 ;;
 esac
 """
@@ -235,7 +250,9 @@ class Suite(Checks):
         return self.run('. todos/%s/target.env; printf %%s "$%s"' % (skill, key), cwd=cwd)[1]
 
     def freeze(self, skill, target, cwd=None, **extra):
-        return self.run(blocks(skill)["Phase 0"].replace("<target>", target), cwd=cwd, **extra)
+        """Phase 0 as the skill says: the target goes to todos/<skill>.target without the shell, then the block runs."""
+        write(os.path.join(cwd or self.root, "todos", skill + ".target"), target)
+        return self.run(blocks(skill)["Phase 0"], cwd=cwd, **extra)
 
     def calls(self):
         """The gh calls since the last look, and forget them."""
@@ -260,8 +277,8 @@ def freezing(s):
     side_local, side_origin = s.git("rev-parse", "refs/heads/side"), s.git("rev-parse", "origin/side")
     topic = s.git("rev-parse", "refs/heads/topic")
     fetch_head = os.path.join(s.root, ".git", "FETCH_HEAD")
-    for skill in ["rapid-review"] + review_skills():
-        review = skill != "rapid-review"
+    for skill in ["swarm-review"] + review_skills():
+        review = skill != "swarm-review"
         gate = blocks(skill)["GATE 0"]
         w = os.path.join(s.root, "todos", skill)
         name = lambda text: "%s %s" % (skill, text)
@@ -357,17 +374,45 @@ def freezing(s):
             leftover = [f for f in ("judge-1.md", "request.md") if os.path.exists(os.path.join(w, f))]
             s.expect(name("a restart in the same second leaves nothing behind, try %d" % (attempt + 1)), ok(not leftover, leftover), True)
         write(w + "/judge-1.md", "Score: 9/10\n")
-        os.makedirs(w + "/copies/judge-1", exist_ok=True)
+        os.makedirs(w + "/scratch/judge-1", exist_ok=True)
         s.freeze(skill, "feat")
         aside = sorted((p for p in (os.path.join(os.path.dirname(w), d) for d in os.listdir(os.path.dirname(w))) if p.startswith(w + ".")), key=os.path.getmtime)
         aside = aside[-1] if aside else w + ".missing"
         s.expect(name("a restart keeps the earlier run's evidence"), ok(os.path.exists(aside + "/judge-1.md"), aside), True)
         if review:
-            s.expect(name("a restart removes the earlier run's checkouts"), ok(not os.path.exists(aside + "/copies"), aside), True)
+            s.expect(name("a restart removes the earlier run's copies"), ok(not os.path.exists(aside + "/scratch"), aside), True)
             s.expect(name("a branch has no request yet"), s.run(gate), False, says="GATE 0 FAIL")
+        # Every refused form stops with exit 1, before anything is moved aside (T06, T14).
+        s.freeze(skill, "feat")
+        kept = lambda: sorted(f for f in os.listdir(os.path.dirname(w)) if f != skill + ".target")
+        before = kept()
+        for target in ("a b", "a\tb", "x'y", 'x"y', "x`y", "$(id)", "a\\b", "https://github.com/acme/shop/issues/3", "", "-h", "--upload-pack=x"):
+            out = s.freeze(skill, target)
+            s.expect(name("refuses the target %r" % target), out, False, says=("the target must be one", ": stop"))
+            s.expect(name("refuses the target %r with exit 1" % target), ok(out[0] == 1, out[0]), True)
+        s.expect(name("a refused target moves nothing aside"), ok(kept() == before and os.path.exists(w + "/target.env"), [before, kept()]), True)
+        if review:
+            # OWNER is yes only when the owner file says true and a branch was recorded (T08).
+            rt, bf = os.path.join(s.root, ".runtime"), os.path.join(s.root, "todos", skill + ".branch")
+            for label, owner, branch, want in (
+                    ("no owner file", None, "main\n", "no"),
+                    ("an owner file and no branch file", "true\n", None, "no"),
+                    ("an owner file and an empty branch file", "true\n", "", "no"),
+                    ("an owner file that is not true", "false\n", "main\n", "no"),
+                    ("an owner file and a recorded branch", "true\n", "main\n", "yes")):
+                if owner is not None:
+                    write(rt + "/worktree_owner", owner)
+                if branch is not None:
+                    write(bf, branch)
+                s.freeze(skill, "feat")
+                got = s.env_value(skill, "OWNER")
+                shutil.rmtree(rt, ignore_errors=True)
+                if os.path.exists(bf):
+                    os.remove(bf)
+                s.expect(name("OWNER with %s" % label), ok(got == want, got), True)
 
     work, pr_head, up_main, up = s.fork_layout()
-    for skill in ["rapid-review"] + review_skills():
+    for skill in ["swarm-review"] + review_skills():
         name = lambda text: "%s %s" % (skill, text)
         refs = s.git("for-each-ref", cwd=work)
         out = s.freeze(skill, PR, cwd=work, STUB_HEAD=pr_head)
@@ -410,10 +455,11 @@ def review_gates(s, skill):
     s.expect(name("gate 0 without a request"), gate(0), False, says="GATE 0 FAIL")
     write(w + "/request.md", "Add the thing.")
     s.expect(name("gate 0"), gate(0), True)
-    for copy, wrong, right in (("head", base, head), ("base", head, base)):
-        s.git("-C", "%s/copies/%s" % (w, copy), "checkout", "-q", wrong)
-        s.expect(name("gate 0 with copies/%s on the wrong commit" % copy), gate(0), False, says="GATE 0 FAIL")
-        s.git("-C", "%s/copies/%s" % (w, copy), "checkout", "-q", right)
+    env = read(w + "/target.env")
+    for key, sha in (("HEAD_SHA", head), ("BASE_SHA", base)):
+        write(w + "/target.env", env.replace("%s=%s" % (key, sha), "%s=%s" % (key, "1234567890abcdef1234567890abcdef12345678")))
+        s.expect(name("gate 0 with %s not in this repository" % key), gate(0), False, says="GATE 0 FAIL")
+    write(w + "/target.env", env)
     listed = read(w + "/files.txt")
     write(w + "/files.txt", "")
     s.expect(name("gate 0 with an empty files.txt"), gate(0), False, says="GATE 0 FAIL")
@@ -454,6 +500,12 @@ def review_gates(s, skill):
     write(w + "/findings.md", "F1 | OPEN | src/a.py:1 | bad | \n")
     s.expect(name("gate 3 with open rows"), gate(3), False, says="GATE 3 FAIL")
     write(w + "/list.md", read(w + "/list.md").replace("OPEN", "OK"))
+    s.expect(name("gate 3 without launches.md"), gate(3), False, says="GATE 3 FAIL")
+    write(w + "/launches.md", "hunter-a launch: RETURNED\nhunter-b launch: IN-FLIGHT (spawned 2026-01-01T00:00:00Z)\n")
+    s.expect(name("gate 3 with a hunter still in flight"), gate(3), False, says="GATE 3 FAIL")
+    write(w + "/launches.md", "hunter-a launch: IN-FLIGHT (spawned 2026-01-01T00:00:00Z)\nhunter-b launch: RETURNED\n")
+    s.expect(name("gate 3 with hunter-a still in flight"), gate(3), False, says="GATE 3 FAIL")
+    write(w + "/launches.md", "hunter-a launch: RETURNED\nhunter-b launch: NOT-LAUNCHED\n")
     s.expect(name("gate 3"), gate(3), True)
     for f in ("hunt-a", "hunt-b", "hunt-self", "findings"):
         p = "%s/%s.md" % (w, f)
@@ -487,9 +539,17 @@ def review_gates(s, skill):
 
     table = "\n\n| # | Severity | Finding | Where | Proof |\n|---|---|---|---|---|\n"
     report = lambda verdict, rows: write(w + "/report.md", "Verdict: " + verdict + table + rows)
-    def judge(n, score):
-        stamp = s.run("grep -E '^(Verdict:|[|])' %s/report.md | cksum" % w)[1]
-        write("%s/judge-%d.md" % (w, n), "Missing: x\nStrongest objection: y\nJudged: %s\nScore: %d/10\n" % (stamp, score))
+    stamp = lambda: s.run("grep -E '^(Verdict:|[|])' todos/%s/report.md | cksum" % skill)[1]
+    def judge(n, score, launch="RETURNED", text="Missing: x\nStrongest objection: y\n"):
+        """Round n's blind review, after n - 1 failed rounds were counted and archived. As its brief says,
+        the judge stamps the report it read, with the same command the gates use."""
+        write(w + "/blind_review_iteration.txt", "%d\n" % (n - 1))
+        write(w + "/blind_review.md", "%sJudged: %s\nOverall Confidence Score: %d/10\n" % (text, stamp(), score))
+        write(w + "/launches.md", "hunter-a launch: RETURNED\nhunter-b launch: RETURNED\njudge launch: %s\n" % launch)
+    def gave_up():
+        """Three rounds below 8: the third is counted and archived too."""
+        write(w + "/blind_review_iteration.txt", "3\n")
+        os.rename(w + "/blind_review.md", w + "/blind_review_attempt_3.md")
     good = "| F1 | Should fix | x | y | z |\n| F12 | Consider | x | y | z |\n"
     with_severity = lambda severity: good.replace("Should fix", severity)
     blocked, unknown = "a Blocker cannot be approved", "unknown severity: "
@@ -518,12 +578,14 @@ def review_gates(s, skill):
         ("gate 5 giving up after one round", "Incomplete", good, (1, 7), False, no_judge),
         ("gate 5 with a 10 in round 2", "Approve", good, (2, 10), True, ()),
         ("gate 5 approving after three rounds below 8", "Approve", good, (3, 6), False, no_judge),
-        ("gate 5 Incomplete after three rounds below 8", "Incomplete", good, None, True, ()),
+        ("gate 5 Incomplete after three rounds below 8", "Incomplete", good, "gave up", True, ()),
         ("gate 5 with a made-up verdict", "Looks fine", good, (3, 9), False, one_verdict),
     ]
     for label, verdict, rows, judging, should_pass, says in cases:
         report(verdict, rows)
-        if judging:
+        if judging == "gave up":
+            gave_up()
+        elif judging:
             judge(*judging)
         s.expect(name(label), gate(5), should_pass, says=says)
     first_column = "| Blocker | Wipes data | a.py:1 | Reproduced |\n"
@@ -536,11 +598,35 @@ def review_gates(s, skill):
         judge(3, 9)
         s.expect(name("gate 5 approving with " + label), gate(5), True)
     write(w + "/findings.md", settled)
-    report("Request changes", good)
-    judge(3, 9)
-    s.expect(name("gate 5 before a rewrite"), gate(5), True)
     report("Approve", good)
-    s.expect(name("gate 5 after the judged verdict was rewritten"), gate(5), False, says="verdict or table changed since it was judged")
+    judge(1, 9, launch="IN-FLIGHT (spawned 2026-01-01T00:00:00Z)")
+    s.expect(name("gate 5 with the judge still in flight"), gate(5), False, says="the judge's launch is not accounted for")
+    report("Incomplete", good)
+    judge(1, 0, launch="UNAVAILABLE")
+    s.expect(name("gate 5 Incomplete when no judge can be started"), gate(5), True)
+    report("Approve", good)
+    judge(1, 0, launch="UNAVAILABLE")
+    s.expect(name("gate 5 approving when no judge can be started"), gate(5), False, says=no_judge)
+    # Only the judge's last score line counts, anchored and whole (T01).
+    quoted = "Missing: the brief asks for `Overall Confidence Score: N/10`\nStrongest objection: y\n"
+    for label, text, score, should_pass in (
+            ("gate 5 with the score format quoted above a low score", quoted, 4, False),
+            ("gate 5 with an earlier score line above a low score", "Overall Confidence Score: 9/10\nMissing: x\nStrongest objection: y\n", 4, False),
+            ("gate 5 with the score format quoted above a 9", quoted, 9, True)):
+        report("Approve", good)
+        judge(1, score, text=text)
+        s.expect(name(label), gate(5), should_pass, says=() if should_pass else no_judge)
+    # The judge's stamp binds the verdict and the table it scored (T02).
+    changed = "verdict or table changed since it was judged"
+    report("Request changes", with_severity("Blocker"))
+    judge(1, 9)
+    report("Approve", good)
+    s.expect(name("gate 5 after the verdict was rewritten"), gate(5), False, says=changed)
+    judge(1, 9)
+    report("Approve", good.replace("| Consider |", "| Should fix |"))
+    s.expect(name("gate 5 after a table row changed"), gate(5), False, says=changed)
+    write(w + "/blind_review.md", "Missing: x\nStrongest objection: y\nOverall Confidence Score: 9/10\n")
+    s.expect(name("gate 5 without the judge's stamp"), gate(5), False, says=changed)
     report("Approve", good)
     judge(3, 9)
     s.expect(name("gate 5 final"), gate(5), True)
@@ -548,27 +634,111 @@ def review_gates(s, skill):
         f.write("\nwording fixed\n")
     s.expect(name("gate 5 after a wording fix"), gate(5), True)
 
+    write(w + "/delivered.txt", "reply only\n")
     s.expect(name("gate 6 with copies left"), gate(6), False, says="GATE 6 FAIL")
-    shutil.rmtree(w + "/copies")
-    report("Approve", "| None | | | | |\n")
-    s.expect(name("gate 6 after the report changed past gate 5"), gate(6), False, says="GATE 6 FAIL")
-    report("Approve", good)
-    with open(w + "/report.md", "a") as f:
-        f.write("\nwording fixed\n")
+    shutil.rmtree(w + "/scratch")
+    os.remove(w + "/delivered.txt")
+    s.expect(name("gate 6 without a delivery record"), gate(6), False, says="GATE 6 FAIL")
+    write(w + "/delivered.txt", "reply only\n")
     s.expect(name("gate 6"), gate(6), True)
+    passed, judged = w + "/passed.txt", read(w + "/report.md")
+    write(w + "/report.md", judged.replace("| Consider |", "| Should fix |"))
+    s.expect(name("gate 6 after the table changed since gate 5"), gate(6), False, says="GATE 6 FAIL")
+    write(w + "/report.md", judged)
+    record = read(passed) if os.path.exists(passed) else None
+    if record is not None:
+        os.remove(passed)
+    s.expect(name("gate 6 without gate 5's record"), gate(6), False, says="GATE 6 FAIL")
+    if record is not None:
+        write(passed, record)
     s.git("checkout", "-q", "--detach", "origin/feat")
     s.expect(name("gate 6 after the checkout moved"), gate(6), False, says="GATE 6 FAIL")
     s.git("checkout", "-q", "main")
+    text = read(os.path.join(SKILLS, skill, "SKILL.md"))
+
+    # The post command keeps its single-post guard and checks what came back (T11).
+    post = re.search(r"`(\. todos/%s/target\.env && [^`]*review-payload\.json[^`]*)`" % skill, text)
+    s.expect(name("the post command is in the skill"), ok(post, "no post command"), True)
+    if post:
+        post, posts = post.group(1), os.path.join(s.base, "posts-" + skill)
+        write(w + "/review-payload.json", '{"commit_id":"%s","event":"COMMENT","body":"Verdict: Approve"}\n' % head)
+        urls = lambda: [l for l in read(w + "/report.md").splitlines() if l.startswith("Review URL: ")]
+        count = lambda: int(read(posts).strip() or 0) if os.path.exists(posts) else 0
+        def unposted():
+            write(w + "/report.md", judged)
+            for f in os.listdir(w + "/proof"):
+                if f.startswith("post-response"):
+                    os.remove(os.path.join(w, "proof", f))
+            if os.path.exists(posts):
+                os.remove(posts)
+        unposted()
+        out = s.run(post, STUB_POSTS=posts)
+        s.expect(name("posts once and records the review"), ok(out[0] == 0 and count() == 1 and len(urls()) == 1 and "pullrequestreview-1 " in urls()[0], [out, count(), urls()]), True)
+        s.expect(name("gate 6 after posting"), gate(6), True)
+        out = s.run(post, STUB_POSTS=posts)
+        s.expect(name("a re-run does not post again"), ok(count() == 1 and len(urls()) == 1, [count(), urls(), out]), True)
+        s.expect(name("a re-run says it already posted"), out, True, says="already posted")
+        unposted()
+        last = judged.strip().splitlines()[-1]
+        out = s.run(post, STUB_POSTS=posts, STUB_API_FAIL='{"message":"Validation Failed"}')
+        s.expect(name("an HTTP 422 is a failure"), ok(out[0] != 0 and not urls() and not out[1].endswith(last), out), True)
+        unposted()
+        out = s.run(post, STUB_POSTS=posts, STUB_API_ODD='{"message":"Server Error"}')
+        s.expect(name("an answer without a review URL is a failure"), ok(out[0] != 0 and read(w + "/report.md") == judged, out), True)
+        unposted()
+        out = s.run(post, STUB_POSTS=posts, STUB_API_LOST="1")
+        s.expect(name("a lost answer is a failure"), ok(out[0] != 0 and not urls(), out), True)
+        out = s.run(post, STUB_POSTS=posts)
+        s.expect(name("after a lost answer it does not post again"), ok(count() == 1 and not urls(), [count(), urls(), out]), True)
+        s.expect(name("after a lost answer it says a post was attempted"), out, False, says="a post was already attempted")
+        unposted()
+        os.remove(w + "/review-payload.json")
+
+    # An in-place run restores the branch in the same command, and keeps what it changed (T03).
+    one = re.search(r"`(git -C \"\$ROOT\" checkout -q --detach <commit>[^`]*)`", text)
+    s.expect(name("the in-place command is in the skill"), ok(one, "no in-place command"), True)
+    if one:
+        one, branch_file, saved = one.group(1), os.path.join(s.root, "todos", skill + ".branch"), w + "/proof/in-place.diff"
+        write(branch_file, "main\n")
+        def in_place(command):
+            if os.path.exists(saved):
+                os.remove(saved)
+            out = s.run(". todos/%s/target.env; %s" % (skill, one.replace("<commit>", "origin/feat").replace("<command>", command)))
+            return out, s.run("git branch --show-current")[1], s.run("git status --porcelain --untracked-files=no")[1]
+        for label, command, keeps in (
+                ("an in-place run that rewrites a tracked file", "echo regenerated > src/a.py", "regenerated"),
+                ("an in-place run that stages a change", "echo staged > src/a.py && git add src/a.py", "staged"),
+                ("an in-place run that only reads", "cat src/a.py", None),
+                ("an in-place run whose command fails", "false", None),
+                ("an in-place run that leaves an untracked folder", "mkdir -p build && echo o > build/x", None)):
+            out, where, dirty = in_place(command)
+            s.expect(name(label + " restores the branch"), ok(where == "main" and not dirty, [where, dirty, out[1][-160:]]), True)
+            if keeps:
+                s.expect(name(label + " keeps what it changed"), ok(os.path.exists(saved) and keeps in read(saved), out[1][-160:]), True)
+            s.run("git checkout -q -f main; rm -rf build")
+        write(os.path.join(s.root, "src/a.py"), "mine\n")
+        out, where, dirty = in_place("true")
+        s.expect(name("a refused detach discards nothing"), ok(where == "main" and read(os.path.join(s.root, "src/a.py")) == "mine\n", [where, dirty, out[1][-160:]]), True)
+        s.run("git checkout -q -f main")
+        os.remove(branch_file)
+        if os.path.exists(saved):
+            os.remove(saved)
     status = s.git("status", "--porcelain")
     s.expect(name("leaves the project clean"), ok(not status, status), True)
 
 
-def rapid_review_gates(s):
-    skill = "rapid-review"
+def swarm_review_gates(s):
+    skill = "swarm-review"
     b = blocks(skill)
     w = os.path.join(s.root, "todos", skill)
     gate = lambda i: s.run(b["GATE %d" % i])
-    name = lambda text: "rapid-review " + text
+    name = lambda text: "swarm-review " + text
+    text = read(os.path.join(SKILLS, skill, "SKILL.md"))
+    publish, gate4 = text.find("publish it as one review"), text.find("### GATE 4")
+    s.expect(name("publishes only after gate 4"), ok(-1 < gate4 < publish, "publish at %d, GATE 4 at %d" % (publish, gate4)), True)
+    slings = re.findall(r"af sling [^`\n]*", text)
+    unmuted = [c for c in slings if "--var post_review=false" not in c]
+    s.expect(name("every reviewer it sends is told not to post"), ok(len(slings) >= 2 and not unmuted, unmuted or slings), True)
     s.freeze(skill, "feat")
     s.expect(name("gate 0"), gate(0), True)
     plan = lambda send, drop=None, skip=SKIP_REASON: "".join(
@@ -694,6 +864,24 @@ def rapid_review_gates(s):
         write(w + "/sent.md", "| review-intent | DONE | |\n| review-tests | DONE | |\n| review-merge | %s | |\n" % status)
         label = "approving with an angle missing" if status == "MISSING" else "approving with an angle " + status
         s.expect(name("gate 4 " + label), gate(4), False, says=incomplete)
+    # review-fixes' early stop is a report the swarm takes, and a verdictless one is still refused (T04).
+    early = ("# review-fixes: feat\nVerdict: Approve\nNo earlier findings to check: pulls/7/reviews 0, pulls/7/comments 0, issues/7/comments 0.\n"
+             "Reviewed commit: %s\n\n| # | Severity | Finding | Where | Proof |\n|---|---|---|---|---|\n| None | | | | |\n" % s.env_value(skill, "HEAD_SHA"))
+    plans = [read(w + "/plan-%s.md" % c) for c in "ab"]
+    for c in "ab":
+        write(w + "/plan-%s.md" % c, plan({"intent", "fixes"}))
+    write(w + "/sent.md", "| review-intent | DONE | |\n| review-fixes | DONE | |\n")
+    child("intent", "Approve")
+    write(w + "/reports/review-fixes.md", early)
+    out = gate(3)
+    s.expect(name("gate 3 takes review-fixes' early stop"), out, True)
+    s.expect(name("gate 3 finds the reviewed commit in review-fixes' early stop"), ok("say so in the report: review-fixes" not in out[1], out[1]), True)
+    write(w + "/report.md", "Verdict: Approve\nreview-intent review-fixes\n")
+    s.expect(name("gate 4 approves over review-fixes' early stop"), gate(4), True)
+    write(w + "/reports/review-fixes.md", early.replace("Verdict: Approve\n", ""))
+    s.expect(name("gate 3 refuses an early stop without a verdict"), gate(3), False, says="no verdict from review-fixes")
+    for c, text in zip("ab", plans):
+        write(w + "/plan-%s.md" % c, text)
 
     s.freeze(skill, "main")
     s.expect(name("gate 0 with no change"), gate(0), False, says="GATE 0 FAIL")
@@ -712,6 +900,9 @@ def check_script(s):
         shutil.rmtree(tree, ignore_errors=True)
         for sub in ("skills", "scripts"):
             shutil.copytree(os.path.join(TOP, sub), os.path.join(tree, sub))
+        for f in os.listdir(TOP):
+            if f.endswith(".formula.toml"):
+                shutil.copy(os.path.join(TOP, f), tree)
         if repo:
             s.git("init", "-q", cwd=tree)
             s.git("add", "-A", cwd=tree)
@@ -758,15 +949,27 @@ def check_script(s):
     def new_angle():
         shutil.copytree(os.path.join(tree, "skills/review-ripple"), os.path.join(tree, "skills/review-docs"))
         edit("skills/review-docs/SKILL.md", "review-ripple", "review-docs", count=-1)
-    case("refuses a review skill rapid-review does not weigh", new_angle, False,
-         ("review-docs is not in rapid-review's Gate 1 list", "review-docs is not in rapid-review's Phase 1 table"))
-    case("refuses an angle dropped from rapid-review's Gate 1 list", lambda: edit("skills/rapid-review/SKILL.md", " performance fixes; do", " performance; do"), False, "review-fixes is not in rapid-review's Gate 1 list")
-    case("refuses an angle rapid-review's Gate 1 list has no skill for", lambda: edit("skills/rapid-review/SKILL.md", " performance fixes; do", " performance fixes docs; do"), False, "rapid-review's Gate 1 list names review-docs, which has no skill")
-    case("refuses an angle dropped from rapid-review's Phase 1 table", lambda: edit("skills/rapid-review/SKILL.md", "| review-fixes | Has earlier review comments |\n", ""), False, "review-fixes is not in rapid-review's Phase 1 table")
+    case("refuses a review skill swarm-review does not weigh", new_angle, False,
+         ("review-docs is not in swarm-review's Gate 1 list", "review-docs is not in swarm-review's Phase 1 table"))
+    case("refuses an angle dropped from swarm-review's Gate 1 list", lambda: edit("skills/swarm-review/SKILL.md", " performance fixes; do", " performance; do"), False, "review-fixes is not in swarm-review's Gate 1 list")
+    case("refuses an angle swarm-review's Gate 1 list has no skill for", lambda: edit("skills/swarm-review/SKILL.md", " performance fixes; do", " performance fixes docs; do"), False, "swarm-review's Gate 1 list names review-docs, which has no skill")
+    case("refuses an angle dropped from swarm-review's Phase 1 table", lambda: edit("skills/swarm-review/SKILL.md", "| review-fixes | Has earlier review comments |\n", ""), False, "review-fixes is not in swarm-review's Phase 1 table")
     case("refuses Phase 6 differing in one review skill", lambda: edit("skills/review-intent/SKILL.md", 'echo "target unchanged"', 'echo "unchanged"'), False, "review-intent: its ")
-    case("refuses rapid-review's shared Phase 0 lines differing", lambda: edit("skills/rapid-review/SKILL.md", "*) PR=$T;; esac", '*) PR="$T";; esac'), False, "rapid-review: its shared Phase 0 lines differ")
-    case("refuses the review skills' shared lines changing without rapid-review", lambda: [edit("skills/%s/SKILL.md" % d, "*) PR=$T;; esac", '*) PR="$T";; esac') for d in reviews()], False, "rapid-review: its shared Phase 0 lines differ")
-    case("refuses rapid-review without its shared Phase 0 lines", lambda: edit("skills/rapid-review/SKILL.md", re.compile(r"^.*# shared with rapid-review: (begin|end)\n", re.M), "", need=False), False, "rapid-review: its shared Phase 0 lines differ")
+    case("refuses swarm-review's shared Phase 0 lines differing", lambda: edit("skills/swarm-review/SKILL.md", "*) PR=$T;; esac", '*) PR="$T";; esac'), False, "swarm-review: its shared Phase 0 lines differ")
+    case("refuses the review skills' shared lines changing without swarm-review", lambda: [edit("skills/%s/SKILL.md" % d, "*) PR=$T;; esac", '*) PR="$T";; esac') for d in reviews()], False, "swarm-review: its shared Phase 0 lines differ")
+    case("refuses a formula missing one of its skill's blocks", lambda: edit("review-intent.formula.toml", 'echo "target unchanged"', 'echo "unchanged"'), False, "review-intent.formula.toml: a shell block of skills/review-intent/SKILL.md is not in it")
+    case("refuses a gate weakened in one formula copy only", lambda: edit("review-tests.formula.toml", "! grep -q '| OPEN |' \"$W/list.md\" && ", ""), False, "review-tests.formula.toml: a shell block in step gate-3-")
+    case("refuses swarm-review's formula missing a skill block", lambda: edit("swarm-review.formula.toml", 'echo "no verdict from $A"', 'echo "no verdict"'), False, "swarm-review.formula.toml: a shell block of skills/swarm-review/SKILL.md is not in it")
+    case("refuses an angle dropped from the swarm formula's Gate 1 list", lambda: edit("swarm-review.formula.toml", " performance fixes; do", " performance; do"), False, "review-fixes is not in swarm-review.formula.toml's Gate 1 list")
+    case("refuses an angle dropped from the swarm formula's Phase 1 table", lambda: edit("swarm-review.formula.toml", "| review-fixes | Has earlier review comments |\n", ""), False, "review-fixes is not in swarm-review.formula.toml's Phase 1 table")
+    case("refuses a skill without its formula", lambda: (os.remove(os.path.join(tree, "review-merge.formula.toml")), s.git("add", "-A", cwd=tree)), False, "skills/review-merge has no review-merge.formula.toml")
+    case("refuses a formula without its skill", lambda: put("review-docs.formula.toml", formula("review-docs")), False, "review-docs.formula.toml has no skills/review-docs/SKILL.md")
+    differs = "%s.formula.toml: its in-place, post or lookup command differs from skills/%s/SKILL.md"
+    case("refuses a formula whose in-place command differs from its skill", lambda: edit("review-correctness.formula.toml", ' git -C "$ROOT" status --porcelain >> todos/review-correctness/proof/in-place.diff;', ""), False, differs % ("review-correctness", "review-correctness"), fails=1)
+    case("refuses a formula whose post command lost its single-post guard", lambda: edit("review-ripple.formula.toml", 'elif [ -e todos/review-ripple/proof/post-response.json ]; then echo "a post was already attempted: look for it before posting again"; false; ', ""), False, differs % ("review-ripple", "review-ripple"), fails=1)
+    case("refuses a formula whose lookup command differs from its skill", lambda: edit("review-security.formula.toml", " and .body == $p[0].body", ""), False, differs % ("review-security", "review-security"), fails=1)
+    case("refuses a review skill and its formula that both lost the lookup command", lambda: [edit(f, re.compile(r"`L=todos/review-fixes/proof/reviews\.json; [^`]*`"), "the lookup", need=False) for f in ("skills/review-fixes/SKILL.md", "review-fixes.formula.toml")], False, "skills/review-fixes/SKILL.md: needs its in-place, post and lookup commands", fails=1)
+    case("refuses swarm-review without its shared Phase 0 lines", lambda: edit("skills/swarm-review/SKILL.md", re.compile(r"^.*# shared with swarm-review: (begin|end)\n", re.M), "", need=False), False, "swarm-review: its shared Phase 0 lines differ")
 
 
 def job(shell, part):
@@ -775,8 +978,8 @@ def job(shell, part):
         s.setup()
         if part == "freeze":
             freezing(s)
-        elif part == "rapid-review":
-            rapid_review_gates(s)
+        elif part == "swarm-review":
+            swarm_review_gates(s)
         elif part == "check.sh":
             check_script(s)
         else:
@@ -900,7 +1103,7 @@ def harness(shell):
 
         derive = globals().get("angles")
         fake = os.path.join(scratch, "skills")
-        for d in ("review-b", "review-a", "rapid-review"):
+        for d in ("review-b", "review-a", "swarm-review"):
             os.makedirs(os.path.join(fake, d))
         write(os.path.join(fake, "review-c.md"), "")
         r.expect("the angles come from the skill directories", ok(derive and derive(fake) == ["a", "b"] and ANGLES == derive(SKILLS), "no derivation"), True)
@@ -925,7 +1128,7 @@ def main():
         print(stop)
         sys.exit(2)
     selftests = [harness(sh) for sh in unique]
-    parts = ["freeze", "rapid-review", "check.sh"] + review_skills()
+    parts = ["freeze", "swarm-review", "check.sh"] + review_skills()
     jobs = [(sh, p) for sh in unique for p in parts]
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as pool:
         results = selftests + list(pool.map(lambda j: job(*j), jobs))
